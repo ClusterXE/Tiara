@@ -15,6 +15,7 @@ import {
   layerSites,
   threats,
   nearestPortal,
+  brazierTarget,
   portalReady,
   SITE_INFO,
   LAYER_INFO,
@@ -28,6 +29,7 @@ import {
   discover,
   conditions,
 } from "@/game/model";
+import { BRAZIERS, nearCache } from "@/game/puzzles";
 import { save } from "@/game/storage";
 import { sound } from "@/game/audio";
 import { createView, type View } from "@/game/view";
@@ -233,7 +235,10 @@ export default function Play({
       } else if (k === "e") {
         const list = sitesFor();
         const i = near(g, list);
-        if (i >= 0) {
+        const b = BRAZIERS[brazierTarget(g, list)];
+        if (b) anim = ["interact", { x: b.x, z: b.z }];
+        else if (i < 0 && nearCache(g) >= 0) anim = ["interact"];
+        else if (i >= 0) {
           const site = list[i];
           anim = [
             SITE_INFO[site.kind].action,
@@ -469,7 +474,9 @@ export default function Play({
                 discover(g, list);
                 const i = near(g, list);
                 let p = "";
-                if (i >= 0) p = `E • ${SITE_INFO[list[i].kind].label}`;
+                if (brazierTarget(g, list) >= 0) p = "E • Жаровня";
+                else if (i >= 0) p = `E • ${SITE_INFO[list[i].kind].label}`;
+                else if (nearCache(g) >= 0) p = "E • Тайник";
                 else {
                   const portal = nearestPortal(g);
                   if (portal)

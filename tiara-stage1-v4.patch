@@ -1,0 +1,573 @@
+diff --git a/src/app/codex.tsx b/src/app/codex.tsx
+index be01b51..ce7dc8d 100644
+--- a/src/app/codex.tsx
++++ b/src/app/codex.tsx
+@@ -23,12 +23,15 @@ import {
+   type ResKey,
+   type Layer,
+   type FoeKind,
++  TROPHIES,
+ } from "@/game/model";
++import { PUZZLES } from "@/game/puzzles";
+ import { layerTitle } from "./layers";
+ 
+ const TABS = [
+   ["biomes", "Биомы", Compass],
+   ["bestiary", "Бестиарий", Skull],
++  ["secrets", "Тайны", Compass],
+   ["recipes", "Рецепты", FlaskConical],
+   ["controls", "Управление", Feather],
+ ] as const;
+@@ -171,6 +174,21 @@ export function Codex() {
+           </div>
+         </div>
+       )}
++      {tab === "secrets" && (
++        <div className="codexList">
++          {[
++            ...PUZZLES.map((p) => [p.name, `Три жаровни, зажигаются по порядку. Награда: ${p.text}.`]),
++            ["Огонь Титанов", "Раскройте все жаровни: удар +5."],
++            ["Тайники", "Три невидимых клада на острове. Руна Титанов отмечает их на карте."],
++            ...TROPHIES.map((t) => [t.name, `Награда за босса: ${t.desc}.`]),
++          ].map(([name, text]) => (
++            <div key={name} className="journalItem">
++              <strong>{name}</strong>
++              <small>{text}</small>
++            </div>
++          ))}
++        </div>
++      )}
+       {tab === "bestiary" && (
+         <div className="codexList">
+           {FOE_KINDS.map((kind) => {
+diff --git a/src/app/play.tsx b/src/app/play.tsx
+index f5d4375..614da43 100644
+--- a/src/app/play.tsx
++++ b/src/app/play.tsx
+@@ -15,6 +15,7 @@ import {
+   layerSites,
+   threats,
+   nearestPortal,
++  brazierTarget,
+   portalReady,
+   SITE_INFO,
+   LAYER_INFO,
+@@ -28,6 +29,7 @@ import {
+   discover,
+   conditions,
+ } from "@/game/model";
++import { BRAZIERS, nearCache } from "@/game/puzzles";
+ import { save } from "@/game/storage";
+ import { sound } from "@/game/audio";
+ import { createView, type View } from "@/game/view";
+@@ -233,7 +235,10 @@ export default function Play({
+       } else if (k === "e") {
+         const list = sitesFor();
+         const i = near(g, list);
+-        if (i >= 0) {
++        const b = BRAZIERS[brazierTarget(g, list)];
++        if (b) anim = ["interact", { x: b.x, z: b.z }];
++        else if (i < 0 && nearCache(g) >= 0) anim = ["interact"];
++        else if (i >= 0) {
+           const site = list[i];
+           anim = [
+             SITE_INFO[site.kind].action,
+@@ -469,7 +474,9 @@ export default function Play({
+                 discover(g, list);
+                 const i = near(g, list);
+                 let p = "";
+-                if (i >= 0) p = `E • ${SITE_INFO[list[i].kind].label}`;
++                if (brazierTarget(g, list) >= 0) p = "E • Жаровня";
++                else if (i >= 0) p = `E • ${SITE_INFO[list[i].kind].label}`;
++                else if (nearCache(g) >= 0) p = "E • Тайник";
+                 else {
+                   const portal = nearestPortal(g);
+                   if (portal)
+diff --git a/src/app/playWidgets.tsx b/src/app/playWidgets.tsx
+index 9e006be..b35d2f9 100644
+--- a/src/app/playWidgets.tsx
++++ b/src/app/playWidgets.tsx
+@@ -43,6 +43,8 @@ import {
+   threats,
+   canCraft,
+   recipeKnown,
++  TROPHIES,
++  hasTrophy,
+   hasGear,
+   amount,
+   buildStatus,
+@@ -51,6 +53,7 @@ import {
+   height,
+   goal,
+ } from "@/game/model";
++import { BRAZIERS, PUZZLES, cacheOpened, caches, puzzleAt, solved } from "@/game/puzzles";
+ import { layerTitle } from "./layers";
+ 
+ export type ModalName = "map" | "bag" | "build" | "journal" | "pause" | null;
+@@ -180,7 +183,8 @@ export function MiniMap({
+             strokeOpacity="0.12"
+             strokeWidth={0.06 * u}
+           />
+-          {portals.map((p) => {
++          <SecretMarks g={g} layer={layer} u={u} />
++        {portals.map((p) => {
+             const s = 0.72 * u;
+             return (
+               <rect
+@@ -222,6 +226,7 @@ export function MiniMap({
+               />
+             ),
+           )}
++          <SecretMarks g={g} layer={layer} u={u} />
+           {list.map((t) => (
+             <g key={t.id}>
+               <circle
+@@ -899,6 +904,29 @@ function foeStatus(g: Game, kind: FoeKind) {
+     : "Повержен";
+ }
+ 
++/** Braziers of visited layers, plus caches once the Titan rune is known. */
++function SecretMarks({ g, layer, u }: { g: Game; layer: Layer; u: number }) {
++  const braziers = puzzleAt(layer) && g.visited.includes(layer) ? BRAZIERS : [];
++  const hidden =
++    layer === "surface" && g.unlocks.includes("rune")
++      ? caches(g).filter((c) => !cacheOpened(g, c.i))
++      : [];
++  return (
++    <>
++      {braziers.map((b) => (
++        <circle key={`b${b.x},${b.z}`} cx={b.x} cy={b.z} r={0.4 * u} fill="#ffb347">
++          <title>Жаровня</title>
++        </circle>
++      ))}
++      {hidden.map((c) => (
++        <circle key={c.i} cx={c.x} cy={c.z} r={0.4 * u} fill="none" stroke="#ffd166" strokeWidth={0.16 * u}>
++          <title>Тайник</title>
++        </circle>
++      ))}
++    </>
++  );
++}
++
+ export function JournalModal({ g, onClose }: { g: Game; onClose: () => void }) {
+   const [tab, setTab] = useState<JTab>("world");
+   return (
+@@ -920,6 +948,26 @@ export function JournalModal({ g, onClose }: { g: Game; onClose: () => void }) {
+       </div>
+       {tab === "world" && (
+         <div className="journalList">
++          {TROPHIES.filter((t) => hasTrophy(g, t.boss)).map((t) => (
++            <div key={t.boss} className="journalItem">
++              <div className="itemHead">
++                <strong>{t.name}</strong>
++                <span className="badge">награда</span>
++              </div>
++              <small>{t.desc}</small>
++            </div>
++          ))}
++          {PUZZLES.map((p) => (
++            <div key={p.layer} className="journalItem">
++              <div className="itemHead">
++                <strong>{p.name}</strong>
++                <span className="badge">
++                  {solved(g, p.layer) ? "раскрыто" : "не раскрыто"}
++                </span>
++              </div>
++              <small>Зажгите три жаровни в верном порядке: {p.text}.</small>
++            </div>
++          ))}
+           {LAYER_IDS.map((id) => {
+             const info = LAYER_INFO[id];
+             const links = PORTALS.filter((p) => p.layer === id);
+diff --git a/src/game/brazierView.ts b/src/game/brazierView.ts
+new file mode 100644
+index 0000000..eaa10ce
+--- /dev/null
++++ b/src/game/brazierView.ts
+@@ -0,0 +1,29 @@
++import * as T from "three/webgpu";
++import type { Game } from "./model";
++import { BRAZIERS, lit, puzzleAt } from "./puzzles";
++
++export function createBraziers() {
++  const group = new T.Group();
++  const bowl = new T.CylinderGeometry(0.42, 0.24, 0.8, 8);
++  const fire = new T.ConeGeometry(0.28, 0.7, 7);
++  const stone = new T.MeshStandardMaterial({ color: "#77707f", roughness: 0.9 });
++  const glow = new T.MeshBasicMaterial({ color: "#ffb347" });
++  const flames = BRAZIERS.map((b) => {
++    const base = new T.Mesh(bowl, stone);
++    base.position.set(b.x, 0.8, b.z);
++    const flame = new T.Mesh(fire, glow);
++    flame.position.set(b.x, 1.55, b.z);
++    group.add(base, flame);
++    return flame;
++  });
++  return {
++    group,
++    update(g: Game, time: number) {
++      group.visible = !!puzzleAt(g.layer);
++      flames.forEach((f, i) => {
++        f.visible = group.visible && lit(g, i);
++        f.scale.y = 1 + 0.18 * Math.sin(time * 9 + i * 2);
++      });
++    },
++  };
++}
+diff --git a/src/game/model.ts b/src/game/model.ts
+index 27b7b0f..6bbc6f7 100644
+--- a/src/game/model.ts
++++ b/src/game/model.ts
+@@ -1,4 +1,5 @@
+ import { z } from "zod";
++import { BRAZIERS, allSolved, lightBrazier, nearBrazier, nearCache, openCache } from "./puzzles";
+ import { navDirection } from "./nav";
+ 
+ export const colors = [
+@@ -688,7 +689,7 @@ export const RECIPES: Recipe[] = [
+   {
+     id: "pickSteel",
+     name: "Стальная кирка",
+-    desc: "Кирка 2 уровня: добыча осколков и призм.",
++    desc: "Кирка 2 уровня: +1 к руде, кристаллам, эссенции, инею и призмам.",
+     cost: { wood: 2, iron: 5 },
+     once: true,
+     need: "workbench",
+@@ -830,7 +831,7 @@ export const RECIPES: Recipe[] = [
+   {
+     id: "rune",
+     name: "Руна Титанов",
+-    desc: "Древняя руна из разлома: открывает скрытые клады.",
++    desc: "Древняя руна: отмечает на карте все сундуки и обелиски слоя.",
+     cost: { prism: 2, essence: 2 },
+     once: true,
+     need: "alchemy",
+@@ -839,7 +840,7 @@ export const RECIPES: Recipe[] = [
+   {
+     id: "mapScroll",
+     name: "Карта следопыта",
+-    desc: "Раскрывает объекты на карте вокруг героя.",
++    desc: "Объекты открываются на карте с большего расстояния.",
+     cost: { fiber: 4, crystal: 1 },
+     once: true,
+     need: "workbench",
+@@ -1371,8 +1372,12 @@ export function near(g: Game, s: Sites) {
+ }
+ /** Fog of war: sites only become visible once the hero has walked near them. */
+ export function discover(g: Game, sites: Sites) {
++  const range = g.unlocks.includes("mapScroll") ? 14 : 8;
++  const rune = g.unlocks.includes("rune");
+   for (let i = 0; i < sites.length; i++) {
+-    if (dist(g, sites[i]) > 8) continue;
++    const { kind } = sites[i];
++    const revealed = rune && (kind === "chest" || kind === "obelisk");
++    if (!revealed && dist(g, sites[i]) > range) continue;
+     const key = takenKey(g.layer, i);
+     if (!g.discovered.includes(key)) g.discovered.push(key);
+   }
+@@ -1659,6 +1664,15 @@ function chestLoot(g: Game, idx: number): [string, Partial<Record<ResKey, number
+   return ["Сундук: +3 волокна, +2 гриба, +1 железо", {}];
+ }
+ 
++const PICK_BONUS: Partial<Record<SiteKind, ResKey>> = {
++  ore: "iron",
++  crystal: "crystal",
++  shard: "crystal",
++  essence: "essence",
++  iceCrystal: "frost",
++  prismShard: "prism",
++};
++
+ function gather(g: Game, sites: Sites, idx: number): string {
+   const site = sites[idx];
+   const needsPick =
+@@ -1671,6 +1685,16 @@ function gather(g: Game, sites: Sites, idx: number): string {
+   if (needsPick && !g.gear.pick)
+     return "Нужна кирка • создайте её в сумке (I)";
+   g.taken.push(enc(g.layer, idx));
++  const found = loot(g, site, idx);
++  const bonus = g.unlocks.includes("pickSteel")
++    ? PICK_BONUS[site.kind]
++    : undefined;
++  if (!bonus) return found;
++  add(g, bonus, 1);
++  return `${found} • стальная кирка: ещё +1 (${RES_INFO[bonus].name.toLowerCase()})`;
++}
++
++function loot(g: Game, site: Site, idx: number): string {
+   switch (site.kind) {
+     case "tree":
+     case "pine":
+@@ -1737,6 +1761,15 @@ function gather(g: Game, sites: Sites, idx: number): string {
+   }
+ }
+ 
++/** Boss rewards are derived from dead bosses, so old saves get them too. */
++export const TROPHIES = [
++  { boss: "golem", name: "Сердце стража", desc: "получаемый урон −10%" },
++  { boss: "warden", name: "Печать Владыки", desc: "удар +10 урона" },
++] as const;
++export function hasTrophy(g: Game, boss: (typeof TROPHIES)[number]["boss"]) {
++  return g.foes.some((f) => f.kind === boss && f.hp <= 0);
++}
++
+ export function attackDamage(g: Game) {
+   let base = g.unlocks.includes("bladeCrystal")
+     ? 68
+@@ -1748,6 +1781,8 @@ export function attackDamage(g: Game) {
+           ? 34
+           : 8;
+   if (g.unlocks.includes("ring")) base += 8;
++  if (hasTrophy(g, "warden")) base += 10;
++  if (allSolved(g)) base += 5;
+   return base;
+ }
+ 
+@@ -1805,7 +1840,7 @@ function landed(g: Game, target: AttackTarget, dmg: number, stagger: number, kno
+   f.state = "stagger";
+   f.timer = stagger;
+   const name = FOE_INFO[f.kind].name;
+-  if (f.kind === "warden") return "Владыка разлома пал!";
++  if (f.kind === "warden") return "Владыка разлома пал! Награда: Печать Владыки (удар +10)";
+   if (f.kind === "golem") return "Каменный страж повержен • портал пробуждён";
+   return `${name} повержен!`;
+ }
+@@ -1909,7 +1944,8 @@ function hurtPlayer(g: Game, raw: number, source?: number): number {
+     : g.unlocks.includes("leatherCoat")
+       ? 0.88
+       : 1;
+-  const dmg = (blocked ? raw * 0.25 : raw) * armor;
++  const heart = hasTrophy(g, "golem") ? 0.9 : 1;
++  const dmg = (blocked ? raw * 0.25 : raw) * armor * heart;
+   g.hp = Math.max(0, g.hp - dmg);
+   if (blocked) g.energy = Math.max(0, g.energy - 4);
+   g.combat.hurtAt = g.time;
+@@ -1935,10 +1971,21 @@ export function interact(g: Game): string {
+   return `Вы вошли: ${LAYER_INFO[p.to].name} • ${LAYER_INFO[p.to].subtitle}`;
+ }
+ 
++/** A brazier takes the E key only when no resource is closer to the hero. */
++export function brazierTarget(g: Game, sites: Sites) {
++  const b = nearBrazier(g);
++  const i = near(g, sites);
++  return b >= 0 && i >= 0 && dist(g, sites[i]) < dist(g, BRAZIERS[b]) ? -1 : b;
++}
++
+ export function act(g: Game, s: Sites, key: string) {
+   if (key === "e") {
+     if (!g.hp) return "Нужно возродиться";
+     const sites = g.layer === "surface" ? s : layerSites(g, g.layer);
++    const brazier = brazierTarget(g, sites);
++    if (brazier >= 0) return lightBrazier(g, brazier);
++    const cache = nearCache(g);
++    if (cache >= 0 && near(g, sites) < 0) return openCache(g, cache);
+     const i = near(g, sites);
+     if (i < 0) return "Подойдите к дереву, камню или иному объекту";
+     return gather(g, sites, i);
+diff --git a/src/game/puzzles.ts b/src/game/puzzles.ts
+new file mode 100644
+index 0000000..b5d6e5d
+--- /dev/null
++++ b/src/game/puzzles.ts
+@@ -0,0 +1,89 @@
++import type { Game, Layer } from "./model";
++
++type ResReward = "iron" | "venom" | "frost" | "prism" | "elixir";
++export const PUZZLES: {
++  layer: Layer;
++  name: string;
++  reward: Partial<Record<ResReward, number>>;
++  text: string;
++}[] = [
++  { layer: "cave", name: "Жаровни Эха", reward: { iron: 4, elixir: 2 }, text: "+4 руды, +2 эликсира" },
++  { layer: "swamp", name: "Болотные огни", reward: { venom: 4, elixir: 2 }, text: "+4 яда, +2 эликсира" },
++  { layer: "peaks", name: "Маяки вершин", reward: { frost: 3, prism: 2 }, text: "+3 инея, +2 призмы" },
++];
++export const BRAZIERS = [
++  { x: -3.5, z: -1 },
++  { x: 0, z: -4 },
++  { x: 3.5, z: -1 },
++];
++const ORDERS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
++
++export const puzzleAt = (layer: Layer) => PUZZLES.find((p) => p.layer === layer);
++export const solved = (g: Game, layer: Layer) => g.unlocks.includes(`puzzle:${layer}`);
++export const lit = (g: Game, i: number) =>
++  solved(g, g.layer) || g.unlocks.includes(`lit:${g.layer}:${i}`);
++export const allSolved = (g: Game) => PUZZLES.every((p) => solved(g, p.layer));
++
++export function solution(g: Game, layer: Layer) {
++  let h = 7;
++  for (const c of g.seed + layer) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
++  return ORDERS[h % ORDERS.length];
++}
++
++/** Index of the brazier within reach on the current layer, or -1. */
++export function nearBrazier(g: Game) {
++  if (!puzzleAt(g.layer)) return -1;
++  return BRAZIERS.findIndex((b) => Math.hypot(b.x - g.x, b.z - g.z) < 1.6);
++}
++
++export function lightBrazier(g: Game, i: number): string {
++  const puzzle = puzzleAt(g.layer);
++  if (!puzzle) return "";
++  if (solved(g, g.layer)) return `${puzzle.name}: тайна уже раскрыта`;
++  if (lit(g, i)) return "Эта жаровня уже горит";
++  const prefix = `lit:${g.layer}:`;
++  const count = g.unlocks.filter((u) => u.startsWith(prefix)).length;
++  const reset = () => {
++    g.unlocks = g.unlocks.filter((u) => !u.startsWith(prefix));
++  };
++  if (solution(g, g.layer)[count] !== i) {
++    reset();
++    return "Неверный порядок • пламя погасло";
++  }
++  if (count < BRAZIERS.length - 1) {
++    g.unlocks.push(prefix + i);
++    return `Пламя занялось • ${count + 1} из ${BRAZIERS.length}`;
++  }
++  reset();
++  g.unlocks.push(`puzzle:${g.layer}`);
++  for (const [k, n] of Object.entries(puzzle.reward))
++    g.bag[k as ResReward] += n;
++  const all = allSolved(g) ? " • Огонь Титанов: удар +5" : "";
++  return `${puzzle.name} раскрыты: ${puzzle.text}${all}`;
++}
++
++/** Three invisible caches on the surface, placed by the seed. */
++export function caches(g: Game) {
++  let h = 11;
++  for (const c of g.seed) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
++  return [0, 1, 2].map((i) => {
++    const a = (h % 628) / 100 + (i * Math.PI * 2) / 3;
++    const r = g.radius * 0.55;
++    return { i, x: Math.cos(a) * r, z: Math.sin(a) * r };
++  });
++}
++export const cacheOpened = (g: Game, i: number) => g.unlocks.includes(`cache:${i}`);
++export function nearCache(g: Game) {
++  if (g.layer !== "surface") return -1;
++  const found = caches(g).find(
++    (c) => !cacheOpened(g, c.i) && Math.hypot(c.x - g.x, c.z - g.z) < 1.6,
++  );
++  return found ? found.i : -1;
++}
++export function openCache(g: Game, i: number) {
++  g.unlocks.push(`cache:${i}`);
++  g.bag.iron += 2;
++  g.bag.crystal += 1;
++  g.bag.elixir += 1;
++  return "Тайник найден: +2 руды, +1 кристалл, +1 эликсир";
++}
+diff --git a/src/game/view.ts b/src/game/view.ts
+index f2f0ba3..67bf45b 100644
+--- a/src/game/view.ts
++++ b/src/game/view.ts
+@@ -27,6 +27,7 @@ import { buildCave, buildTowerFloor } from "./caveTower";
+ import { buildRift } from "./rift";
+ import { buildSwamp, buildPeaks } from "./biomes";
+ import { createHeroAnim } from "./heroAnim";
++import { createBraziers } from "./brazierView";
+ 
+ const ENV: Record<
+   Layer,
+@@ -124,6 +125,8 @@ export async function createView(
+ 
+   const hero = createHero(kit, colors[g.cloak] ?? colors[0]);
+   scene.add(hero.root);
++  const braziers = createBraziers();
++  scene.add(braziers.group);
+   const slashMat = new T.MeshBasicMaterial({
+     color: "#ffe9a8",
+     transparent: true,
+@@ -521,6 +524,7 @@ export async function createView(
+       heroAnim.trigger("arrive");
+     }
+     if (g.taken.length !== takenSig) refreshActive();
++    braziers.update(g, now);
+     if (g.layer === "surface") {
+       const hs = houseStage(g);
+       if (hs !== houseStageBuilt) {
+diff --git a/tests/items.test.ts b/tests/items.test.ts
+new file mode 100644
+index 0000000..129291b
+--- /dev/null
++++ b/tests/items.test.ts
+@@ -0,0 +1,39 @@
++import { expect, it } from "vitest";
++import { act, attackDamage, discover, isDiscovered, start, type Sites } from "../src/game/model";
++
++const make = () => start("Эйра", 0, "433215", false, true);
++
++it("steel pick adds one unit of the mined resource", () => {
++  const g = make();
++  g.gear.pick = true;
++  g.unlocks.push("pickSteel");
++  const sites: Sites = [{ x: g.x, z: g.z, kind: "ore", variant: 0 }];
++  act(g, sites, "e");
++  expect(g.bag.iron).toBe(3);
++});
++
++it("map scroll widens discovery and the rune marks distant chests", () => {
++  const g = make();
++  const sites: Sites = [
++    { x: g.x + 11, z: g.z, kind: "tree", variant: 0 },
++    { x: g.x + 40, z: g.z, kind: "chest", variant: 0 },
++  ];
++  discover(g, sites);
++  expect(isDiscovered(g, "surface", 0)).toBe(false);
++  g.unlocks.push("mapScroll");
++  discover(g, sites);
++  expect(isDiscovered(g, "surface", 0)).toBe(true);
++  expect(isDiscovered(g, "surface", 1)).toBe(false);
++  g.unlocks.push("rune");
++  discover(g, sites);
++  expect(isDiscovered(g, "surface", 1)).toBe(true);
++});
++
++it("a dead warden grants its trophy damage", () => {
++  const g = make();
++  const before = attackDamage(g);
++  const warden = g.foes.find((f) => f.kind === "warden");
++  expect(warden).toBeDefined();
++  if (warden) warden.hp = 0;
++  expect(attackDamage(g)).toBe(before + 10);
++});
+diff --git a/tests/puzzles.test.ts b/tests/puzzles.test.ts
+new file mode 100644
+index 0000000..de4030f
+--- /dev/null
++++ b/tests/puzzles.test.ts
+@@ -0,0 +1,32 @@
++import { expect, it } from "vitest";
++import { act, snapshot, start } from "../src/game/model";
++import { BRAZIERS, caches, solution, solved } from "../src/game/puzzles";
++
++it("braziers reset on a wrong order and reward the right one once", () => {
++  const g = start("Эйра", 0, "433215", false, true);
++  g.layer = "cave";
++  const light = (i: number) => {
++    Object.assign(g, BRAZIERS[i]);
++    return act(g, [], "e");
++  };
++  const order = solution(g, "cave");
++  light(order[0]);
++  expect(light(order[2])).toContain("погасло");
++  expect(g.unlocks).toEqual([]);
++  order.forEach(light);
++  expect(solved(g, "cave")).toBe(true);
++  expect(g.bag.iron).toBe(4);
++  light(order[0]);
++  expect(g.bag.iron).toBe(4);
++  expect(snapshot.parse(JSON.parse(JSON.stringify(g)))).toEqual(g);
++});
++
++it("a hidden cache opens only once", () => {
++  const g = start("Эйра", 0, "433215", false, true);
++  const [c] = caches(g);
++  g.x = c.x;
++  g.z = c.z;
++  expect(act(g, [], "e")).toContain("Тайник найден");
++  expect(act(g, [], "e")).not.toContain("Тайник");
++  expect(g.bag.iron).toBe(2);
++});

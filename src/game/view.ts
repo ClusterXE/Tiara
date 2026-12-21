@@ -27,6 +27,7 @@ import { buildCave, buildTowerFloor } from "./caveTower";
 import { buildRift } from "./rift";
 import { buildSwamp, buildPeaks } from "./biomes";
 import { createHeroAnim } from "./heroAnim";
+import { createBraziers } from "./brazierView";
 
 const ENV: Record<
   Layer,
@@ -124,6 +125,8 @@ export async function createView(
 
   const hero = createHero(kit, colors[g.cloak] ?? colors[0]);
   scene.add(hero.root);
+  const braziers = createBraziers();
+  scene.add(braziers.group);
   const slashMat = new T.MeshBasicMaterial({
     color: "#ffe9a8",
     transparent: true,
@@ -521,6 +524,7 @@ export async function createView(
       heroAnim.trigger("arrive");
     }
     if (g.taken.length !== takenSig) refreshActive();
+    braziers.update(g, now);
     if (g.layer === "surface") {
       const hs = houseStage(g);
       if (hs !== houseStageBuilt) {

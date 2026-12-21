@@ -43,6 +43,8 @@ import {
   threats,
   canCraft,
   recipeKnown,
+  TROPHIES,
+  hasTrophy,
   hasGear,
   amount,
   buildStatus,
@@ -51,6 +53,7 @@ import {
   height,
   goal,
 } from "@/game/model";
+import { BRAZIERS, PUZZLES, cacheOpened, caches, puzzleAt, solved } from "@/game/puzzles";
 import { layerTitle } from "./layers";
 
 export type ModalName = "map" | "bag" | "build" | "journal" | "pause" | null;
@@ -180,7 +183,8 @@ export function MiniMap({
             strokeOpacity="0.12"
             strokeWidth={0.06 * u}
           />
-          {portals.map((p) => {
+          <SecretMarks g={g} layer={layer} u={u} />
+        {portals.map((p) => {
             const s = 0.72 * u;
             return (
               <rect
@@ -222,6 +226,7 @@ export function MiniMap({
               />
             ),
           )}
+          <SecretMarks g={g} layer={layer} u={u} />
           {list.map((t) => (
             <g key={t.id}>
               <circle
@@ -899,6 +904,29 @@ function foeStatus(g: Game, kind: FoeKind) {
     : "Повержен";
 }
 
+/** Braziers of visited layers, plus caches once the Titan rune is known. */
+function SecretMarks({ g, layer, u }: { g: Game; layer: Layer; u: number }) {
+  const braziers = puzzleAt(layer) && g.visited.includes(layer) ? BRAZIERS : [];
+  const hidden =
+    layer === "surface" && g.unlocks.includes("rune")
+      ? caches(g).filter((c) => !cacheOpened(g, c.i))
+      : [];
+  return (
+    <>
+      {braziers.map((b) => (
+        <circle key={`b${b.x},${b.z}`} cx={b.x} cy={b.z} r={0.4 * u} fill="#ffb347">
+          <title>Жаровня</title>
+        </circle>
+      ))}
+      {hidden.map((c) => (
+        <circle key={c.i} cx={c.x} cy={c.z} r={0.4 * u} fill="none" stroke="#ffd166" strokeWidth={0.16 * u}>
+          <title>Тайник</title>
+        </circle>
+      ))}
+    </>
+  );
+}
+
 export function JournalModal({ g, onClose }: { g: Game; onClose: () => void }) {
   const [tab, setTab] = useState<JTab>("world");
   return (
@@ -920,6 +948,26 @@ export function JournalModal({ g, onClose }: { g: Game; onClose: () => void }) {
       </div>
       {tab === "world" && (
         <div className="journalList">
+          {TROPHIES.filter((t) => hasTrophy(g, t.boss)).map((t) => (
+            <div key={t.boss} className="journalItem">
+              <div className="itemHead">
+                <strong>{t.name}</strong>
+                <span className="badge">награда</span>
+              </div>
+              <small>{t.desc}</small>
+            </div>
+          ))}
+          {PUZZLES.map((p) => (
+            <div key={p.layer} className="journalItem">
+              <div className="itemHead">
+                <strong>{p.name}</strong>
+                <span className="badge">
+                  {solved(g, p.layer) ? "раскрыто" : "не раскрыто"}
+                </span>
+              </div>
+              <small>Зажгите три жаровни в верном порядке: {p.text}.</small>
+            </div>
+          ))}
           {LAYER_IDS.map((id) => {
             const info = LAYER_INFO[id];
             const links = PORTALS.filter((p) => p.layer === id);

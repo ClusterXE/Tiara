@@ -23,12 +23,15 @@ import {
   type ResKey,
   type Layer,
   type FoeKind,
+  TROPHIES,
 } from "@/game/model";
+import { PUZZLES } from "@/game/puzzles";
 import { layerTitle } from "./layers";
 
 const TABS = [
   ["biomes", "Биомы", Compass],
   ["bestiary", "Бестиарий", Skull],
+  ["secrets", "Тайны", Compass],
   ["recipes", "Рецепты", FlaskConical],
   ["controls", "Управление", Feather],
 ] as const;
@@ -169,6 +172,21 @@ export function Codex() {
               пробудите портал в Сумеречный разлом и сразите Владыку разлома.
             </small>
           </div>
+        </div>
+      )}
+      {tab === "secrets" && (
+        <div className="codexList">
+          {[
+            ...PUZZLES.map((p) => [p.name, `Три жаровни, зажигаются по порядку. Награда: ${p.text}.`]),
+            ["Огонь Титанов", "Раскройте все жаровни: удар +5."],
+            ["Тайники", "Три невидимых клада на острове. Руна Титанов отмечает их на карте."],
+            ...TROPHIES.map((t) => [t.name, `Награда за босса: ${t.desc}.`]),
+          ].map(([name, text]) => (
+            <div key={name} className="journalItem">
+              <strong>{name}</strong>
+              <small>{text}</small>
+            </div>
+          ))}
         </div>
       )}
       {tab === "bestiary" && (

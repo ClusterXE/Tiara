@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BRAZIERS, allSolved, lightBrazier, nearBrazier, nearCache, openCache } from "./puzzles";
 import { navDirection } from "./nav";
 
 export const colors = [
@@ -688,7 +689,7 @@ export const RECIPES: Recipe[] = [
   {
     id: "pickSteel",
     name: "Стальная кирка",
-    desc: "Кирка 2 уровня: добыча осколков и призм.",
+    desc: "Кирка 2 уровня: +1 к руде, кристаллам, эссенции, инею и призмам.",
     cost: { wood: 2, iron: 5 },
     once: true,
     need: "workbench",
@@ -830,7 +831,7 @@ export const RECIPES: Recipe[] = [
   {
     id: "rune",
     name: "Руна Титанов",
-    desc: "Древняя руна из разлома: открывает скрытые клады.",
+    desc: "Древняя руна: отмечает на карте все сундуки и обелиски слоя.",
     cost: { prism: 2, essence: 2 },
     once: true,
     need: "alchemy",
@@ -839,7 +840,7 @@ export const RECIPES: Recipe[] = [
   {
     id: "mapScroll",
     name: "Карта следопыта",
-    desc: "Раскрывает объекты на карте вокруг героя.",
+    desc: "Объекты открываются на карте с большего расстояния.",
     cost: { fiber: 4, crystal: 1 },
     once: true,
     need: "workbench",
@@ -1371,8 +1372,12 @@ export function near(g: Game, s: Sites) {
 }
 /** Fog of war: sites only become visible once the hero has walked near them. */
 export function discover(g: Game, sites: Sites) {
+  const range = g.unlocks.includes("mapScroll") ? 14 : 8;
+  const rune = g.unlocks.includes("rune");
   for (let i = 0; i < sites.length; i++) {
-    if (dist(g, sites[i]) > 8) continue;
+    const { kind } = sites[i];
+    const revealed = rune && (kind === "chest" || kind === "obelisk");
+    if (!revealed && dist(g, sites[i]) > range) continue;
     const key = takenKey(g.layer, i);
     if (!g.discovered.includes(key)) g.discovered.push(key);
   }
@@ -1659,6 +1664,15 @@ function chestLoot(g: Game, idx: number): [string, Partial<Record<ResKey, number
   return ["Сундук: +3 волокна, +2 гриба, +1 железо", {}];
 }
 
+const PICK_BONUS: Partial<Record<SiteKind, ResKey>> = {
+  ore: "iron",
+  crystal: "crystal",
+  shard: "crystal",
+  essence: "essence",
+  iceCrystal: "frost",
+  prismShard: "prism",
+};
+
 function gather(g: Game, sites: Sites, idx: number): string {
   const site = sites[idx];
   const needsPick =
@@ -1671,6 +1685,16 @@ function gather(g: Game, sites: Sites, idx: number): string {
   if (needsPick && !g.gear.pick)
     return "Нужна кирка • создайте её в сумке (I)";
   g.taken.push(enc(g.layer, idx));
+  const found = loot(g, site, idx);
+  const bonus = g.unlocks.includes("pickSteel")
+    ? PICK_BONUS[site.kind]
+    : undefined;
+  if (!bonus) return found;
+  add(g, bonus, 1);
+  return `${found} • стальная кирка: ещё +1 (${RES_INFO[bonus].name.toLowerCase()})`;
+}
+
+function loot(g: Game, site: Site, idx: number): string {
   switch (site.kind) {
     case "tree":
     case "pine":
@@ -1737,6 +1761,15 @@ function gather(g: Game, sites: Sites, idx: number): string {
   }
 }
 
+/** Boss rewards are derived from dead bosses, so old saves get them too. */
+export const TROPHIES = [
+  { boss: "golem", name: "Сердце стража", desc: "получаемый урон −10%" },
+  { boss: "warden", name: "Печать Владыки", desc: "удар +10 урона" },
+] as const;
+export function hasTrophy(g: Game, boss: (typeof TROPHIES)[number]["boss"]) {
+  return g.foes.some((f) => f.kind === boss && f.hp <= 0);
+}
+
 export function attackDamage(g: Game) {
   let base = g.unlocks.includes("bladeCrystal")
     ? 68
@@ -1748,6 +1781,8 @@ export function attackDamage(g: Game) {
           ? 34
           : 8;
   if (g.unlocks.includes("ring")) base += 8;
+  if (hasTrophy(g, "warden")) base += 10;
+  if (allSolved(g)) base += 5;
   return base;
 }
 
@@ -1805,7 +1840,7 @@ function landed(g: Game, target: AttackTarget, dmg: number, stagger: number, kno
   f.state = "stagger";
   f.timer = stagger;
   const name = FOE_INFO[f.kind].name;
-  if (f.kind === "warden") return "Владыка разлома пал!";
+  if (f.kind === "warden") return "Владыка разлома пал! Награда: Печать Владыки (удар +10)";
   if (f.kind === "golem") return "Каменный страж повержен • портал пробуждён";
   return `${name} повержен!`;
 }
@@ -1909,7 +1944,8 @@ function hurtPlayer(g: Game, raw: number, source?: number): number {
     : g.unlocks.includes("leatherCoat")
       ? 0.88
       : 1;
-  const dmg = (blocked ? raw * 0.25 : raw) * armor;
+  const heart = hasTrophy(g, "golem") ? 0.9 : 1;
+  const dmg = (blocked ? raw * 0.25 : raw) * armor * heart;
   g.hp = Math.max(0, g.hp - dmg);
   if (blocked) g.energy = Math.max(0, g.energy - 4);
   g.combat.hurtAt = g.time;
@@ -1935,10 +1971,21 @@ export function interact(g: Game): string {
   return `Вы вошли: ${LAYER_INFO[p.to].name} • ${LAYER_INFO[p.to].subtitle}`;
 }
 
+/** A brazier takes the E key only when no resource is closer to the hero. */
+export function brazierTarget(g: Game, sites: Sites) {
+  const b = nearBrazier(g);
+  const i = near(g, sites);
+  return b >= 0 && i >= 0 && dist(g, sites[i]) < dist(g, BRAZIERS[b]) ? -1 : b;
+}
+
 export function act(g: Game, s: Sites, key: string) {
   if (key === "e") {
     if (!g.hp) return "Нужно возродиться";
     const sites = g.layer === "surface" ? s : layerSites(g, g.layer);
+    const brazier = brazierTarget(g, sites);
+    if (brazier >= 0) return lightBrazier(g, brazier);
+    const cache = nearCache(g);
+    if (cache >= 0 && near(g, sites) < 0) return openCache(g, cache);
     const i = near(g, sites);
     if (i < 0) return "Подойдите к дереву, камню или иному объекту";
     return gather(g, sites, i);
