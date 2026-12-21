@@ -1,5 +1,6 @@
 import * as T from "three/webgpu";
-import { height, type Game } from "./model";
+import { heroY } from "./wild";
+import { type Game } from "./model";
 import type { HeroRig, ToolKind } from "./actors";
 import { easeOutBack } from "./gfx";
 
@@ -319,7 +320,7 @@ export function createHeroAnim(
       headX = 0;
     }
     const bob = moving ? Math.abs(sw) * 0.075 * Math.min(1, amp) : Math.sin(now * 2.1) * 0.016;
-    hero.root.position.set(g.x, height(g, g.x, g.z), g.z);
+    hero.root.position.set(g.x, heroY(g), g.z);
     hero.tilt.position.y = bob;
     hero.tilt.rotation.set(tiltX, tiltY, tiltZ);
     hero.model.rotation.set(mRotX, mRotY, 0);

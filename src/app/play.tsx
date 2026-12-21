@@ -1,4 +1,6 @@
 "use client";
+import { Builder } from "./builder";
+import { swimming, wildNear } from "@/game/wild";
 import { ENDING, QUESTS, nearNpc } from "@/game/quests";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -51,6 +53,7 @@ import {
   Shield,
   Swords,
   FlaskConical,
+  Waves,
   Zap,
   Trees,
   Mountain,
@@ -95,6 +98,7 @@ const ACTION_ICONS = {
   g: Shield,
   r: Swords,
   q: FlaskConical,
+  x: Waves,
 };
 function ActionIcon({ id }: { id: keyof typeof ACTION_ICONS }) {
   const Icon = ACTION_ICONS[id];
@@ -121,6 +125,7 @@ export default function Play({
     god = useRef(false),
     msgTimer = useRef(0);
   const [ending, setEnding] = useState("");
+  const [hammer, setHammer] = useState<View | null>(null);
   const [modal, setModalState] = useState<ModalName>(null),
     [debug, D] = useState(false),
     [cmd, C] = useState(false),
@@ -393,6 +398,7 @@ export default function Play({
         k === "v" ||
         k === "g" ||
         k === "r" ||
+        k === "x" ||
         k === " "
       ) {
         e.preventDefault();
@@ -502,6 +508,7 @@ export default function Play({
                 if (brazierTarget(g, list) >= 0) p = "E • Жаровня";
                 else if (i >= 0) p = `E • ${SITE_INFO[list[i].kind].label}`;
                 else if (nearNpc(g) >= 0) p = `F • Поговорить: ${QUESTS[nearNpc(g)].npc}`;
+                else if (wildNear(g)) p = "E • Добыть";
                 else if (nearCache(g) >= 0) p = "E • Тайник";
                 else {
                   const portal = nearestPortal(g);
@@ -639,7 +646,7 @@ export default function Play({
   };
 
   return (
-    <main className={`play w-${cond.weather}${cond.night ? " night" : ""}`}>
+    <main className={`play${g.dive ? " diving" : ""} w-${cond.weather}${cond.night ? " night" : ""}`}>
       {ending && (
         <div className="endingScreen" role="dialog" aria-label="Концовка">
           <h2>Архипелаг спасён</h2>
@@ -733,6 +740,7 @@ export default function Play({
             </span>
           )}
         </div>
+        {g.air < 100 && <div className="goalLine">Воздух: {Math.ceil(g.air)}%</div>}
         <div className="goalLine">{goal(g)}</div>
         <div className="stateRow">
           <span>
@@ -772,7 +780,13 @@ export default function Play({
         )}
       </section>
 
+      {hammer && (
+        <Builder g={g} view={hammer} onClose={() => setHammer(null)} />
+      )}
       <div className="sideBar">
+        <button className="pause" aria-label="Молот" title="Молот: строительство из деталей" onClick={() => setHammer(hammer ? null : viewRef.current)}>
+          <Hammer />
+        </button>
         <button
           className="pause"
           aria-label="Пауза"
@@ -872,6 +886,7 @@ export default function Play({
               ["v", "V", "Рывок", !!nearest],
               ["g", "G", "Блок", !!nearest],
               ["r", "R", "Тяжёлый", !!nearest],
+              ["x", "X", g.dive ? "Всплыть" : "Нырнуть", swimming(g)],
               ["q", "Q", `Эликсир ${g.bag.elixir}`, g.bag.elixir > 0 && g.hp < 100],
             ] as const
           )

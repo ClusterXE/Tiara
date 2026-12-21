@@ -93,7 +93,7 @@ export default function Page() {
     [hard, H] = useState(false),
     [big, B] = useState(false),
     [quality, Q] = useState(0),
-    [soundOn, A] = useState(false),
+    [soundOn, A] = useState(true),
     [musicVol, MV] = useState(0.42),
     [sfxVol, SV] = useState(0.7),
     [full, F] = useState(false),
@@ -160,10 +160,10 @@ export default function Page() {
 
   function music() {
     sound.unlock();
-    const muted = !soundOn;
-    sound.setMuted(muted);
+    const next = !soundOn;
+    sound.setMuted(!next);
     sound.setTheme("menu");
-    A(muted);
+    A(next);
     sound.play("ui");
   }
 

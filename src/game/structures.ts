@@ -57,6 +57,9 @@ export const STRUCTURE_INFO: Record<
     hp: 30,
     radius: 0.5,
   },
+  floor: { name: "Пол", desc: "Настил 2×2", cost: { wood: 2 }, hp: 100, radius: 1 },
+  door: { name: "Дверь", desc: "Открывается клавишей F", cost: { wood: 4 }, hp: 90, radius: 1 },
+  roof: { name: "Крыша", desc: "Кровля 2×2", cost: { wood: 2, fiber: 1 }, hp: 80, radius: 1 },
   wall: {
     name: "Стена",
     desc: "Преграда для врагов и ветра",
@@ -85,18 +88,37 @@ function spend(g: Game, cost: BuildCost, factor = 1) {
 }
 export const snap = (v: number) => Math.round(v * 2) / 2;
 
+const FLAT = ["floor", "roof"];
+const EDGE = ["wall", "door"];
+/** Valheim-style snapping: floors and roofs fill 2×2 cells, walls sit on their edges. */
+export function pieceAt(kind: StructureKind, x: number, z: number, rot = 0): Structure {
+  const piece = { kind, rot, open: false, hp: STRUCTURE_INFO[kind].hp };
+  if (!FLAT.includes(kind) && !EDGE.includes(kind)) return { ...piece, x: snap(x), z: snap(z) };
+  const cx = Math.round(x / 2) * 2;
+  const cz = Math.round(z / 2) * 2;
+  if (FLAT.includes(kind)) return { ...piece, x: cx, z: cz };
+  const [dx, dz] = [[0, -1], [-1, 0], [0, 1], [1, 0]][rot % 4];
+  return { ...piece, x: cx + dx, z: cz + dz };
+}
+
 export function canPlace(
   g: Game,
   kind: StructureKind,
   x: number,
   z: number,
+  rot = 0,
 ): string | null {
+  const at = pieceAt(kind, x, z, rot);
+  ({ x, z } = at);
+  const part = FLAT.includes(kind) || EDGE.includes(kind);
   if (g.layer !== "surface") return "Строить можно только на острове";
   if (height(g, x, z) < 0.25) return "Нужна сухая ровная земля";
-  if (dist(g, { x, z }) > 4.5) return "Подойдите ближе";
-  if (!walkable(g, x, z)) return "Здесь уже что-то стоит";
-  if (g.structures.some((s) => dist(s, { x, z }) < 1.2))
-    return "Слишком близко к другой постройке";
+  if (dist(g, { x, z }) > 7) return "Подойдите ближе";
+  if (!part && !walkable(g, x, z)) return "Здесь уже что-то стоит";
+  const group = (k: StructureKind) => (EDGE.includes(k) ? "edge" : FLAT.includes(k) ? k : "item");
+  if (g.structures.some((s) => group(s.kind) === group(kind) && dist(s, at) < 0.9))
+    return "Это место занято";
+  if (EDGE.includes(kind) && dist(g, at) < 0.6) return "Отойдите от места стены";
   if (g.house && dist(g.house, { x, z }) < 1.8) return "Нельзя строить в доме";
   if (PORTALS.some((p) => p.layer === "surface" && dist(p, { x, z }) < 2.2))
     return "Переход должен остаться свободным";
@@ -115,14 +137,15 @@ export function placeStructure(
   kind: StructureKind,
   x?: number,
   z?: number,
+  rot = 0,
 ): string {
   const px = snap(x ?? g.x + Math.sin(g.time) * 1.5);
   const pz = snap(z ?? g.z + Math.cos(g.time) * 1.5);
-  const reason = canPlace(g, kind, px, pz);
+  const reason = canPlace(g, kind, px, pz, rot);
   if (reason) return reason;
   spend(g, STRUCTURE_INFO[kind].cost);
-  g.structures.push({ kind, x: px, z: pz, hp: STRUCTURE_INFO[kind].hp });
-  return `${STRUCTURE_INFO[kind].name} установлен • ${px}, ${pz}`;
+  g.structures.push(pieceAt(kind, px, pz, rot));
+  return `${STRUCTURE_INFO[kind].name} установлен `;
 }
 
 export function nearestStructure(g: Game, range = 2.5): number {

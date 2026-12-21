@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { harvest, swimming, wildNear } from "./wild";
 import { nearNpc, talk } from "./quests";
 import { BRAZIERS, allSolved, lightBrazier, nearBrazier, nearCache, openCache } from "./puzzles";
 import { navDirection } from "./nav";
@@ -880,8 +881,8 @@ export const BUILD_STAGES: BuildStage[] = [
 ];
 
 const point = {
-  x: z.number().min(-50).max(50),
-  z: z.number().min(-50).max(50),
+  x: z.number().min(-1e6).max(1e6),
+  z: z.number().min(-1e6).max(1e6),
 };
 const foeSchema = z.object({
   kind: z.enum(FOE_KINDS),
@@ -945,16 +946,23 @@ export const STRUCTURE_KINDS = [
   "bed",
   "torch",
   "wall",
+  "floor",
+  "door",
+  "roof",
 ] as const;
 export type StructureKind = (typeof STRUCTURE_KINDS)[number];
 export type Structure = {
   kind: StructureKind;
   x: number;
   z: number;
+  rot: number;
+  open: boolean;
   hp: number;
 };
 const structureSchema = z.object({
   kind: z.enum(STRUCTURE_KINDS),
+  rot: z.number().int().min(0).max(3).default(0),
+  open: z.boolean().default(false),
   ...point,
   hp: z.number().min(0).max(200),
 });
@@ -1024,6 +1032,9 @@ export const snapshot = z.object({
       until: z.number().default(0),
     })
     .default({ kind: "", until: 0 }),
+  felled: z.array(z.string().max(24)).max(1200).default([]),
+  dive: z.boolean().default(false),
+  air: z.number().min(0).max(100).default(100),
   structures: z.array(structureSchema).max(100).default([]),
   layer: z.enum(LAYER_IDS).default("surface"),
   time: z.number().nonnegative(),
@@ -1080,6 +1091,9 @@ export function start(
     visited: ["surface"],
     discovered: [],
     buff: { kind: "", until: 0 },
+    felled: [],
+    dive: false,
+    air: 100,
     structures: [],
     time: 0,
     date: Date.now(),
@@ -1109,7 +1123,8 @@ export function height(g: Game, x: number, z: number) {
     return 0.4 + 0.012 * Math.sin(x * 0.7 + z * 0.5);
   }
   const a = g.seed.charCodeAt(0);
-  return (
+  const r = Math.hypot(x, z);
+  const home = (
     Math.min(
       0.55,
       (g.radius -
@@ -1120,17 +1135,40 @@ export function height(g: Game, x: number, z: number) {
     ) +
     0.13 * Math.sin(x * 0.6 + z * 0.4)
   );
+  const t = Math.min(1, Math.max(0, (r - g.radius - 4) / 8));
+  if (!t) return home;
+  // Endless land beyond the strait: continents, hills and rare mountain ridges.
+  const base =
+    1.6 * Math.sin(x * 0.045 + a) * Math.cos(z * 0.038 - a) +
+    0.7 * Math.sin((x + z) * 0.11 + a) + 0.35 * Math.cos((x - z) * 0.23);
+  const ridge = Math.max(0, Math.sin(x * 0.021 - a) * Math.sin(z * 0.017 + a) - 0.45);
+  return home * (1 - t) + (base + ridge * 12) * t;
 }
+/** Home-island walkability, used by enemies and placement. */
 export function walkable(g: Game, x: number, z: number) {
-  if (Math.abs(x) > 49 || Math.abs(z) > 49) return false;
-  if (
-    g.structures?.some(
-      (s) => s.hp > 0 && Math.hypot(s.x - x, s.z - z) < 0.85,
-    )
-  )
-    return false;
-  if (g.layer === "surface") return height(g, x, z) > 0.04;
-  return Math.hypot(x, z) < layerRadius(g, g.layer) - 0.25;
+  if (g.layer !== "surface")
+    return !(Math.abs(x) > 49 || Math.abs(z) > 49) && passable(g, x, z);
+  return passable(g, x, z) && Math.hypot(x, z) < g.radius + 4 && height(g, x, z) > 0.04;
+}
+/** Where the hero may move: the surface is endless and water is swimmable. */
+export function passable(g: Game, x: number, z: number) {
+  if (g.layer === "surface") {
+    const blocked = g.structures?.some((s) => {
+      if (s.hp <= 0 || s.kind === "floor" || s.kind === "roof" || s.open) return false;
+      if (s.kind !== "wall" && s.kind !== "door")
+        return Math.hypot(s.x - x, s.z - z) < 0.7;
+      const along = s.rot % 2 ? z - s.z : x - s.x;
+      const across = s.rot % 2 ? x - s.x : z - s.z;
+      return Math.abs(along) < 1.05 && Math.abs(across) < 0.38;
+    });
+    if (blocked) return false;
+    // The quick-built house is solid; a hero already inside (old saves) may leave.
+    const h = g.house;
+    const inside = (px: number, pz: number) =>
+      !!h && Math.abs(px - h.x) < 1.45 && Math.abs(pz - h.z) < 1.35;
+    if (g.buildStage >= 2 && inside(x, z) && !inside(g.x, g.z)) return false;
+  }
+  return g.layer === "surface" || Math.hypot(x, z) < layerRadius(g, g.layer) - 0.25;
 }
 
 export type Weather = "clear" | "rain" | "fog" | "wind";
@@ -1956,6 +1994,13 @@ function hurtPlayer(g: Game, raw: number, source?: number): number {
 
 export function interact(g: Game): string {
   if (!g.hp) return "Нужно возродиться";
+  const door = g.layer === "surface"
+    ? g.structures.find((s) => s.kind === "door" && dist(g, s) < 1.6)
+    : undefined;
+  if (door) {
+    door.open = !door.open;
+    return door.open ? "Дверь открыта" : "Дверь закрыта";
+  }
   const npc = nearNpc(g);
   if (npc >= 0) return talk(g, npc);
   const p = nearestPortal(g);
@@ -1987,6 +2032,8 @@ export function act(g: Game, s: Sites, key: string) {
     const sites = g.layer === "surface" ? s : layerSites(g, g.layer);
     const brazier = brazierTarget(g, sites);
     if (brazier >= 0) return lightBrazier(g, brazier);
+    const wild = near(g, sites) < 0 ? wildNear(g) : null;
+    if (wild) return harvest(g, wild);
     const cache = nearCache(g);
     if (cache >= 0 && near(g, sites) < 0) return openCache(g, cache);
     const i = near(g, sites);
@@ -1997,6 +2044,11 @@ export function act(g: Game, s: Sites, key: string) {
   if (key === "b") return build(g);
   if (key === " ") return attack(g);
   if (key === "f") return interact(g);
+  if (key === "x") {
+    if (!swimming(g)) return "Нырять можно только в воде";
+    g.dive = !g.dive;
+    return g.dive ? "Вы нырнули • следите за воздухом" : "Вы всплыли";
+  }
   if (key === "q") return drinkElixir(g);
   if (key === "v") return dash(g);
   if (key === "g") return guard(g);
@@ -2019,6 +2071,7 @@ export function step(g: Game, dt: number, x: number, z: number, sprint = false) 
     (sprint && g.energy > 1 ? 6.6 : 4.9) *
     cond.speed *
     terrainSpeed *
+    (swimming(g) ? 0.6 : 1) *
     (buffActive && g.buff.kind === "swift" ? 1.15 : 1);
   if (g.time < g.combat.dashUntil) {
     g.vx = g.combat.dashX * 16;
@@ -2035,13 +2088,13 @@ export function step(g: Game, dt: number, x: number, z: number, sprint = false) 
   }
   const nx = g.x + g.vx * dt;
   const nz = g.z + g.vz * dt;
-  if (walkable(g, nx, nz)) {
+  if (passable(g, nx, nz)) {
     g.x = nx;
     g.z = nz;
-  } else if (walkable(g, nx, g.z)) {
+  } else if (passable(g, nx, g.z)) {
     g.x = nx;
     g.vz = 0;
-  } else if (walkable(g, g.x, nz)) {
+  } else if (passable(g, g.x, nz)) {
     g.z = nz;
     g.vx = 0;
   } else {
@@ -2049,6 +2102,9 @@ export function step(g: Game, dt: number, x: number, z: number, sprint = false) 
     g.vz = 0;
   }
   g.time += dt;
+  if (!swimming(g)) g.dive = false;
+  g.air = Math.min(100, Math.max(0, g.air + dt * (g.dive ? -6 : 30)));
+  if (!g.air) g.hp = Math.max(0, g.hp - 8 * dt);
   if (g.buff.kind && g.time >= g.buff.until) g.buff = { kind: "", until: 0 };
   const regen =
     11 *

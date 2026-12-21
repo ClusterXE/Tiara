@@ -1,5 +1,7 @@
 import * as T from "three/webgpu";
 import { createNpcs } from "./npcView";
+import { createWildView } from "./wildView";
+import { createBuildView } from "./buildView";
 import {
   Game,
   Layer,
@@ -130,6 +132,10 @@ export async function createView(
   scene.add(braziers.group);
   const npcs = createNpcs();
   scene.add(npcs.group);
+  const wilds = createWildView();
+  scene.add(wilds.group);
+  const builds = createBuildView();
+  scene.add(builds.group);
   const slashMat = new T.MeshBasicMaterial({
     color: "#ffe9a8",
     transparent: true,
@@ -529,6 +535,8 @@ export async function createView(
     if (g.taken.length !== takenSig) refreshActive();
     braziers.update(g, now);
     npcs.update(g, now);
+    wilds.update(g);
+    builds.update(g);
     if (g.layer === "surface") {
       const hs = houseStage(g);
       if (hs !== houseStageBuilt) {
@@ -578,6 +586,7 @@ export async function createView(
     camZ += (g.z - camZ) * k;
     cam.position.set(camX, cfg.y, camZ + cfg.z);
     cam.lookAt(camX, cfg.lookY, camZ + cfg.lookZ);
+    if (g.layer === "surface") cam.position.y += Math.max(0, height(g, camX, camZ) - 0.5);
     if (shakeAmp > 0.001) {
       cam.position.x += Math.sin(realNow * 97) * shakeAmp;
       cam.position.y += Math.cos(realNow * 83) * shakeAmp * 0.7;
@@ -624,6 +633,14 @@ export async function createView(
   progress(90);
 
   return {
+    preview: builds.preview,
+    pick(nx: number, ny: number) {
+      const ray = new T.Raycaster();
+      ray.setFromCamera(new T.Vector2(nx, ny), cam);
+      const ground = new T.Plane(new T.Vector3(0, 1, 0), -0.5);
+      const hit = ray.ray.intersectPlane(ground, new T.Vector3());
+      return hit ? { x: hit.x, z: hit.z } : null;
+    },
     draw,
     trigger(type: string, data?: { x?: number; z?: number }) {
       heroAnim.trigger(type, data);
