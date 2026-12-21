@@ -1,0 +1,24 @@
+name: tiara
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: app_db
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/app_db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx drizzle-kit push
+      - run: npm run lint && npx next typegen && npx tsc --noEmit
+      - run: npx vitest run && npm run build
+      - run: npx playwright install --with-deps chromium && npx playwright test
