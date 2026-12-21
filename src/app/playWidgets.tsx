@@ -1,4 +1,5 @@
 "use client";
+import { QUESTS, questDone } from "@/game/quests";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   X,
@@ -870,6 +871,7 @@ const BEHAVIOR: Record<string, string> = {
 
 const J_TABS = [
   ["world", "Слои мира"],
+  ["quests", "Задания"],
   ["bestiary", "Бестиарий"],
   ["controls", "Управление"],
 ] as const;
@@ -913,6 +915,11 @@ function SecretMarks({ g, layer, u }: { g: Game; layer: Layer; u: number }) {
       : [];
   return (
     <>
+      {QUESTS.filter((q) => q.layer === layer && g.visited.includes(layer)).map((q) => (
+        <circle key={q.npc} cx={q.x} cy={q.z} r={0.55 * u} fill={q.color} stroke="#ffffff" strokeWidth={0.16 * u}>
+          <title>{q.npc}</title>
+        </circle>
+      ))}
       {braziers.map((b) => (
         <circle key={`b${b.x},${b.z}`} cx={b.x} cy={b.z} r={0.4 * u} fill="#ffb347">
           <title>Жаровня</title>
@@ -946,6 +953,24 @@ export function JournalModal({ g, onClose }: { g: Game; onClose: () => void }) {
           </button>
         ))}
       </div>
+      {tab === "quests" && (
+        <div className="journalList">
+          {QUESTS.map((q, i) => (
+            <div key={q.title} className="journalItem">
+              <div className="itemHead">
+                <strong>{q.title}</strong>
+                <span className="badge">
+                  {questDone(g, i) ? "выполнено" : i && !questDone(g, i - 1) ? "закрыто" : "активно"}
+                </span>
+              </div>
+              <small>
+                {q.npc}, {LAYER_INFO[q.layer].name}. {q.ask}
+                {Object.entries(q.cost).map(([k, n]) => ` ${RES_INFO[k as ResKey].name}: ${n}.`)}
+              </small>
+            </div>
+          ))}
+        </div>
+      )}
       {tab === "world" && (
         <div className="journalList">
           {TROPHIES.filter((t) => hasTrophy(g, t.boss)).map((t) => (

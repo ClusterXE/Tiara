@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nearNpc, talk } from "./quests";
 import { BRAZIERS, allSolved, lightBrazier, nearBrazier, nearCache, openCache } from "./puzzles";
 import { navDirection } from "./nav";
 
@@ -1955,6 +1956,8 @@ function hurtPlayer(g: Game, raw: number, source?: number): number {
 
 export function interact(g: Game): string {
   if (!g.hp) return "Нужно возродиться";
+  const npc = nearNpc(g);
+  if (npc >= 0) return talk(g, npc);
   const p = nearestPortal(g);
   if (!p) return "Рядом нет перехода";
   if (p.needs === "golem" && !golemDefeated(g))

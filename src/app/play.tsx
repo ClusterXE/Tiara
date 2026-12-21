@@ -1,4 +1,5 @@
 "use client";
+import { ENDING, QUESTS, nearNpc } from "@/game/quests";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Game,
@@ -44,6 +45,12 @@ import {
 } from "./playWidgets";
 import {
   Heart,
+  Hand,
+  MessageCircle,
+  Wind,
+  Shield,
+  Swords,
+  FlaskConical,
   Zap,
   Trees,
   Mountain,
@@ -78,6 +85,22 @@ const commands = [
   "inspect",
 ];
 
+const ACTION_ICONS = {
+  e: Hand,
+  f: MessageCircle,
+  c: Axe,
+  b: Hammer,
+  " ": Sword,
+  v: Wind,
+  g: Shield,
+  r: Swords,
+  q: FlaskConical,
+};
+function ActionIcon({ id }: { id: keyof typeof ACTION_ICONS }) {
+  const Icon = ACTION_ICONS[id];
+  return <Icon aria-hidden="true" />;
+}
+
 export default function Play({
   game: g,
   quality,
@@ -97,6 +120,7 @@ export default function Play({
     terminal = useRef(false),
     god = useRef(false),
     msgTimer = useRef(0);
+  const [ending, setEnding] = useState("");
   const [modal, setModalState] = useState<ModalName>(null),
     [debug, D] = useState(false),
     [cmd, C] = useState(false),
@@ -282,6 +306,7 @@ export default function Play({
       else if (k === "b" && /фундамент|стен|кровл/i.test(result))
         sound.play("build");
       notify(result);
+      if (result.startsWith(ENDING)) setEnding(result);
       refresh((i) => i + 1);
     }
     doAction.current = action;
@@ -476,6 +501,7 @@ export default function Play({
                 let p = "";
                 if (brazierTarget(g, list) >= 0) p = "E • Жаровня";
                 else if (i >= 0) p = `E • ${SITE_INFO[list[i].kind].label}`;
+                else if (nearNpc(g) >= 0) p = `F • Поговорить: ${QUESTS[nearNpc(g)].npc}`;
                 else if (nearCache(g) >= 0) p = "E • Тайник";
                 else {
                   const portal = nearestPortal(g);
@@ -614,6 +640,15 @@ export default function Play({
 
   return (
     <main className={`play w-${cond.weather}${cond.night ? " night" : ""}`}>
+      {ending && (
+        <div className="endingScreen" role="dialog" aria-label="Концовка">
+          <h2>Архипелаг спасён</h2>
+          <p>{ending}</p>
+          <button type="button" onClick={() => setEnding("")}>
+            Остаться в мире
+          </button>
+        </div>
+      )}
       <div className="stage" ref={stage} />
       <section className="hud">
         <div className="hudTop">
@@ -624,9 +659,15 @@ export default function Play({
         </div>
         <div className="vitals">
           <div className="vital hp">
-            <Heart />
-            <span className="bar">
-              <i style={{ width: `${Math.max(0, Math.min(100, g.hp))}%` }} />
+            <span className="hearts" aria-hidden="true">
+              {Array.from({ length: 10 }, (_, i) => (
+                <span key={i}>
+                  <Heart />
+                  <i style={{ width: `${Math.max(0, Math.min(10, g.hp - i * 10)) * 10}%` }}>
+                    <Heart />
+                  </i>
+                </span>
+              ))}
             </span>
             <b>{Math.ceil(g.hp)}</b>
           </div>
@@ -661,7 +702,7 @@ export default function Play({
               "prism",
               "frost",
             ] as const
-          ).map((k) => (
+          ).filter((k) => g.bag[k] > 0).map((k) => (
             <span key={k} title={RES_INFO[k].name}>
               <i style={{ background: RES_INFO[k].color }} />
               {g.bag[k]}
@@ -714,9 +755,6 @@ export default function Play({
               {Math.ceil(g.buff.until - g.time)} с
             </span>
           )}
-          {g.unlocks.length > 0 && (
-            <span title="Освоенные рецепты">Ремесло {g.unlocks.length}</span>
-          )}
         </div>
         {nearest && (
           <div className="threatLine">
@@ -725,10 +763,10 @@ export default function Play({
               {nearest.name} · {Math.ceil(nearest.hp)}/{nearest.max} HP
             </span>
             <small>
-              {Math.round(Math.abs(nearest.x - g.x))}{" "}
-              {nearest.x >= g.x ? "вправо" : "влево"} ·{" "}
-              {Math.round(Math.abs(nearest.z - g.z))}{" "}
-              {nearest.z >= g.z ? "вниз" : "вверх"} · {nearestDist.toFixed(1)} м
+              {Math.abs(nearest.x - g.x) > Math.abs(nearest.z - g.z)
+                ? nearest.x >= g.x ? "→" : "←"
+                : nearest.z >= g.z ? "↓" : "↑"}{" "}
+              {Math.round(nearestDist)} м
             </small>
           </div>
         )}
@@ -747,6 +785,7 @@ export default function Play({
           className="pause"
           aria-label="Карта мира"
           title="Карта мира (M)"
+          data-key="M"
           onClick={() => openIfAlive("map")}
         >
           <MapIcon />
@@ -755,6 +794,7 @@ export default function Play({
           className="pause"
           aria-label="Сумка и ремёсла"
           title="Сумка (I)"
+          data-key="I"
           onClick={() => openIfAlive("bag")}
         >
           <Backpack />
@@ -763,6 +803,7 @@ export default function Play({
           className="pause"
           aria-label="Стройка"
           title="Стройка (H)"
+          data-key="H"
           onClick={() => openIfAlive("build")}
         >
           <Hammer />
@@ -771,6 +812,7 @@ export default function Play({
           className="pause"
           aria-label="Журнал"
           title="Журнал (J)"
+          data-key="J"
           onClick={() => openIfAlive("journal")}
         >
           <BookOpen />
@@ -822,36 +864,42 @@ export default function Play({
         <div className="row">
           {(
             [
-              ["e", "E · Сбор"],
-              ["c", g.axe ? "Топор ✓" : "C · Топор"],
-              ["b", buildLabel],
-              [" ", "Пробел · Удар"],
-              ["v", "V · Рывок"],
-              ["g", "G · Блок"],
-              ["r", "R · Тяжёлый"],
-              ["f", "F · Переход"],
-              ["q", `Q · Эликсир (${g.bag.elixir})`],
+              ["e", "E", "Взять", prompt.startsWith("E ")],
+              ["f", "F", prompt.includes("Поговорить") ? "Говорить" : "Перейти", prompt.startsWith("F ")],
+              ["c", "C", "Топор", !g.axe],
+              ["b", "B", buildLabel.replace(/^B · /, ""), g.axe && houseStage(g) < 3],
+              [" ", "Пробел", "Удар", true],
+              ["v", "V", "Рывок", !!nearest],
+              ["g", "G", "Блок", !!nearest],
+              ["r", "R", "Тяжёлый", !!nearest],
+              ["q", "Q", `Эликсир ${g.bag.elixir}`, g.bag.elixir > 0 && g.hp < 100],
             ] as const
-          ).map(([k, l]) => (
-            <button
-              key={k}
-              className={hintKey === k ? "hot" : undefined}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                sound.unlock();
-                doAction.current(k);
-              }}
-            >
-              {l}
-            </button>
-          ))}
+          )
+            .filter(([k, , , show]) => show || hintKey === k)
+            .map(([k, key, label]) => (
+              <button
+                key={k}
+                className={hintKey === k ? "hot" : undefined}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  sound.unlock();
+                  doAction.current(k);
+                }}
+              >
+                <kbd>{key}</kbd>
+                <ActionIcon id={k} />
+                <span>{label}</span>
+              </button>
+            ))}
         </div>
-        <small>
-          WASD — движение · Shift — бег · Пробел — удар · V — рывок · G — блок
-          и парир · R — тяжёлый удар · E — сбор · F — портал · I — сумка · M —
-          карта · J — журнал · H — стройка · Esc — пауза · F3 — метрики · Ё —
-          консоль
-        </small>
+        <details>
+          <summary>Все клавиши</summary>
+          <small>
+            WASD: движение · Shift: бег · Пробел: удар · V: рывок · G: блок · R:
+            тяжёлый удар · E: сбор · F: переход и разговор · I: сумка · M: карта
+            · J: журнал · H: стройка · Esc: пауза
+          </small>
+        </details>
       </div>
       <div className="pad">
         {["w", "a", "s", "d"].map((k, i) => (

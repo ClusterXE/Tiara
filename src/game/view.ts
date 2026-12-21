@@ -1,4 +1,5 @@
 import * as T from "three/webgpu";
+import { createNpcs } from "./npcView";
 import {
   Game,
   Layer,
@@ -127,6 +128,8 @@ export async function createView(
   scene.add(hero.root);
   const braziers = createBraziers();
   scene.add(braziers.group);
+  const npcs = createNpcs();
+  scene.add(npcs.group);
   const slashMat = new T.MeshBasicMaterial({
     color: "#ffe9a8",
     transparent: true,
@@ -525,6 +528,7 @@ export async function createView(
     }
     if (g.taken.length !== takenSig) refreshActive();
     braziers.update(g, now);
+    npcs.update(g, now);
     if (g.layer === "surface") {
       const hs = houseStage(g);
       if (hs !== houseStageBuilt) {
