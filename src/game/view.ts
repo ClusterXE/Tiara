@@ -1,6 +1,8 @@
 import * as T from "three/webgpu";
 import { createNpcs } from "./npcView";
 import { createWildView } from "./wildView";
+import { createLifeView } from "./lifeView";
+import { createPathView } from "./pathView";
 import { createBuildView } from "./buildView";
 import {
   Game,
@@ -134,6 +136,10 @@ export async function createView(
   scene.add(npcs.group);
   const wilds = createWildView();
   scene.add(wilds.group);
+  const life = createLifeView();
+  scene.add(life.group);
+  const paths = createPathView();
+  scene.add(paths.group);
   const builds = createBuildView();
   scene.add(builds.group);
   const slashMat = new T.MeshBasicMaterial({
@@ -535,7 +541,9 @@ export async function createView(
     if (g.taken.length !== takenSig) refreshActive();
     braziers.update(g, now);
     npcs.update(g, now);
-    wilds.update(g);
+    wilds.update(g, now);
+    life.update(g, now);
+    paths.update(g);
     builds.update(g);
     if (g.layer === "surface") {
       const hs = houseStage(g);

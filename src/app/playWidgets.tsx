@@ -1,4 +1,5 @@
 "use client";
+import { pathPoints } from "@/game/paths";
 import { QUESTS, questDone } from "@/game/quests";
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -913,8 +914,12 @@ function SecretMarks({ g, layer, u }: { g: Game; layer: Layer; u: number }) {
     layer === "surface" && g.unlocks.includes("rune")
       ? caches(g).filter((c) => !cacheOpened(g, c.i))
       : [];
+  const trail = layer === "surface" ? pathPoints(g.x - 40, g.z - 40, 80, 1.4) : [];
   return (
     <>
+      {trail.map((p, i) => (
+        <circle key={i} cx={p.x} cy={p.z} r={p.kind === "paved" ? 0.6 : 0.4} fill={p.kind === "paved" ? "#c9ccc6" : "#b59a68"} opacity={0.8} />
+      ))}
       {QUESTS.filter((q) => q.layer === layer && g.visited.includes(layer)).map((q) => (
         <circle key={q.npc} cx={q.x} cy={q.z} r={0.55 * u} fill={q.color} stroke="#ffffff" strokeWidth={0.16 * u}>
           <title>{q.npc}</title>

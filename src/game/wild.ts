@@ -1,4 +1,5 @@
 import { height, type Game } from "./model";
+import { onPath } from "./paths";
 
 export const CHUNK = 16;
 export type WildKind = "tree" | "rock" | "stump" | "pearl";
@@ -10,21 +11,35 @@ const hash = (s: string) => {
   return h;
 };
 
+export type Biome = "meadow" | "pines" | "birches" | "highland";
+export function biomeAt(x: number, z: number): Biome {
+  const v = Math.sin(x * 0.031 + 1.7 * Math.sin(z * 0.019)) + Math.cos(z * 0.027 - x * 0.012);
+  return v > 0.8 ? "pines" : v > -0.1 ? "meadow" : v > -1 ? "birches" : "highland";
+}
+const MIX: Record<Biome, [tree: number, stump: number, rock: number]> = {
+  meadow: [0.1, 0.14, 0.18],
+  pines: [0.75, 0.85, 0.9],
+  birches: [0.55, 0.65, 0.7],
+  highland: [0.12, 0.15, 0.7],
+};
+
 /** Deterministic objects of one chunk: forests on land, pearls on the seabed. */
 export function chunkThings(g: Game, cx: number, cz: number): WildThing[] {
   const things: WildThing[] = [];
   let h = hash(`${g.seed}:${cx}:${cz}`);
   const rand = () => (h = (Math.imul(h, 1664525) + 1013904223) >>> 0) / 4294967296;
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 42; i++) {
     const x = (cx + rand()) * CHUNK;
     const z = (cz + rand()) * CHUNK;
     const roll = rand();
-    if (Math.hypot(x, z) < g.radius + 14) continue;
+    if (Math.hypot(x, z) < g.radius + 14 || onPath(x, z)) continue;
     const y = height({ ...g, layer: "surface" }, x, z);
     const kind: WildKind | null =
       y < -1.2 ? (roll < 0.15 ? "pearl" : null)
       : y < 0.15 ? null
-      : roll < 0.68 ? "tree" : roll < 0.82 ? "stump" : "rock";
+      : roll < MIX[biomeAt(x, z)][0] ? "tree"
+      : roll < MIX[biomeAt(x, z)][1] ? "stump"
+      : roll < MIX[biomeAt(x, z)][2] ? "rock" : null;
     if (kind) things.push({ id: `${cx},${cz},${i}`, kind, x, z });
   }
   return things;

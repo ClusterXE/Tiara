@@ -1,6 +1,9 @@
 import * as T from "three/webgpu";
+import { positionGeometry, positionLocal, sin, uniform, vec3 } from "three/tsl";
 import { height, type Game } from "./model";
-import { CHUNK, chunkThings } from "./wild";
+import { CHUNK, biomeAt, chunkThings, type Biome } from "./wild";
+import { windAt } from "./wind";
+import { onPath } from "./paths";
 
 const RANGE = 2;
 
@@ -8,12 +11,34 @@ export function createWildView() {
   const group = new T.Group();
   const land = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true });
   const paint = (color: string) => new T.MeshStandardMaterial({ color, flatShading: true });
+  const wind = uniform(new T.Vector2());
+  const clock = uniform(0);
+  /** Vertices bend further the higher they sit above the plant's root. */
+  const swaying = (color: string) => {
+    const m = new T.MeshStandardNodeMaterial({ color, flatShading: true });
+    const wave = sin(clock.mul(2.4).add(positionLocal.x.mul(0.45)).add(positionLocal.z.mul(0.3)));
+    const bend = positionGeometry.y.max(0).mul(wave.mul(0.12).add(0.14));
+    m.positionNode = positionLocal.add(vec3(wind.x.mul(bend), 0, wind.y.mul(bend)));
+    return m;
+  };
+  const blade = (h: number) => new T.ConeGeometry(0.08, h, 3).translate(0, h / 2, 0);
   const parts = {
-    tree: [new T.ConeGeometry(1, 2.8, 6).translate(0, 2, 0), paint("#3f6b4c")],
+    birch: [new T.IcosahedronGeometry(0.95).scale(1, 1.3, 1).translate(0, 2.5, 0), swaying("#a9c65a")],
+    trunk: [new T.CylinderGeometry(0.14, 0.2, 2, 6).translate(0, 1, 0), paint("#e4e0d2")],
+    tall: [blade(0.85), swaying("#8fae48")],
+    dry: [blade(0.5), swaying("#cdbb6a")],
+    reed: [blade(1.3), swaying("#6f8f4e")],
+    bush: [new T.DodecahedronGeometry(0.45).translate(0, 0.3, 0), swaying("#4f7f45")],
+    red: [new T.OctahedronGeometry(0.11).translate(0, 0.42, 0), swaying("#e8605a")],
+    blue: [new T.OctahedronGeometry(0.1).translate(0, 0.36, 0), swaying("#7fa6ff")],
+    white: [new T.OctahedronGeometry(0.09).translate(0, 0.3, 0), swaying("#fff3c4")],
+    shroom: [new T.ConeGeometry(0.2, 0.18, 8).translate(0, 0.26, 0), paint("#c4533f")],
+    log: [new T.CylinderGeometry(0.22, 0.26, 1.7, 7).rotateZ(Math.PI / 2).translate(0, 0.22, 0), paint("#6d4c33")],
+    tree: [new T.ConeGeometry(1, 2.8, 6).translate(0, 2, 0), swaying("#3f6b4c")],
     stump: [new T.CylinderGeometry(0.3, 0.38, 0.4, 7).translate(0, 0.2, 0), paint("#80593a")],
     rock: [new T.DodecahedronGeometry(0.6).translate(0, 0.3, 0), paint("#858b8c")],
     pearl: [new T.SphereGeometry(0.22, 8, 6).translate(0, 0.25, 0), new T.MeshBasicMaterial({ color: "#f4e9ff" })],
-    grass: [new T.ConeGeometry(0.09, 0.45, 3).translate(0, 0.2, 0), paint("#b4c95c")],
+    grass: [new T.ConeGeometry(0.09, 0.45, 3).translate(0, 0.2, 0), swaying("#b4c95c")],
   } as const;
   const water = new T.Mesh(
     new T.PlaneGeometry(240, 240).rotateX(-Math.PI / 2),
@@ -56,19 +81,45 @@ export function createWildView() {
       });
       chunk.add(mesh);
     };
+    // Ground cover: dense, seeded by position, and different in every biome.
+    const COVER: Record<Biome, (keyof typeof parts)[]> = {
+      meadow: ["grass", "grass", "tall", "tall", "red", "blue", "white", "bush"],
+      pines: ["grass", "grass", "shroom", "bush", "log", "dry"],
+      birches: ["grass", "tall", "white", "blue", "shroom", "bush"],
+      highland: ["dry", "dry", "dry", "grass", "white"],
+    };
+    const cover = new Map<keyof typeof parts, { x: number; z: number }[]>();
+    const noise = (n: number) => {
+      const v = Math.sin(n * 12.9898 + cx * 78.233 + cz * 37.719) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    for (let i = 0; i < 130; i++) {
+      const px = (cx + noise(i)) * CHUNK;
+      const pz = (cz + noise(i + 500)) * CHUNK;
+      const y = height(g, px, pz);
+      if (Math.hypot(px, pz) < g.radius + 14 || y < -0.55 || onPath(px, pz)) continue;
+      const list = COVER[biomeAt(px, pz)];
+      let kind = y < 0.15 ? "reed" : list[Math.floor(noise(i + 900) * list.length)];
+      if (kind === "log" && noise(i + 1300) > 0.2) kind = "grass";
+      // Plants grow in small clumps, single objects stand alone.
+      const clump = kind === "log" || kind === "bush" ? 1 : 3;
+      const at = cover.get(kind) ?? [];
+      for (let k = 0; k < clump; k++) at.push({ x: px + k * 0.27, z: pz + ((k * 7) % 3) * 0.23 });
+      cover.set(kind, at);
+    }
+    cover.forEach((at, kind) => scatter(kind, at));
     const left = things.filter((t) => !g.felled.includes(t.id));
-    for (const kind of ["tree", "rock", "pearl"] as const)
+    const trees = left.filter((t) => t.kind === "tree");
+    const birches = trees.filter((t) => biomeAt(t.x, t.z) === "birches");
+    scatter("birch", birches);
+    scatter("trunk", birches);
+    scatter("tree", trees.filter((t) => !birches.includes(t)));
+    for (const kind of ["rock", "pearl"] as const)
       scatter(kind, left.filter((t) => t.kind === kind));
     scatter("stump", [
       ...left.filter((t) => t.kind === "stump"),
       ...things.filter((t) => t.kind === "tree" && g.felled.includes(t.id)),
     ]);
-    scatter(
-      "grass",
-      things.flatMap((t) =>
-        t.kind === "tree" ? [{ x: t.x + 1.3, z: t.z + 0.6 }, { x: t.x - 0.9, z: t.z + 1.4 }] : [],
-      ),
-    );
     return chunk;
   }
   const drop = (key: string) => {
@@ -83,7 +134,10 @@ export function createWildView() {
   };
   return {
     group,
-    update(g: Game) {
+    update(g: Game, time: number) {
+      const w = windAt(time);
+      wind.value.set(w.x, w.z);
+      clock.value = time;
       group.visible = g.layer === "surface";
       if (!group.visible) return;
       water.position.x = g.x;
