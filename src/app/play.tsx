@@ -547,7 +547,7 @@ export default function Play({
                     if (t.kind === "golem" || t.kind === "warden") boss = true;
                   }
                 }
-                sound.setTheme(boss ? "boss" : fighting ? "combat" : "explore");
+                sound.setTheme(boss ? "boss" : fighting ? "combat" : "menu");
                 setFloats((items) =>
                   items.filter((f) => now - f.at < 900),
                 );

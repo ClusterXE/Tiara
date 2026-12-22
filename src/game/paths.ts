@@ -9,7 +9,8 @@ const course = (along: number, lane: number) =>
 /** Surface changes along the way: paved stretches, trodden earth and overgrown gaps. */
 const surfaceAt = (along: number, lane: number): PathKind | null => {
   const v = Math.sin(along * 0.083 + lane * 2.1) + 0.6 * Math.sin(along * 0.031 - lane);
-  return v > 0.7 ? "paved" : v > -0.55 ? "dirt" : null;
+  // Paving survives only by the old settlement; the wilds have earth tracks.
+  return v > 0.7 && Math.hypot(along, lane * SPACING) < 40 ? "paved" : v > -0.55 ? "dirt" : null;
 };
 
 /** Points of every path crossing the given square, for drawing. */

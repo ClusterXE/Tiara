@@ -2850,3 +2850,8 @@ form input {
 .buildBar button.hot { border-color: #ffd166; background: #5a4520; }
 
 .play.diving .stage { filter: hue-rotate(25deg) saturate(1.4) brightness(0.65); }
+
+/* Minimal HUD: hearts, energy number and tool icons, no panel. */
+.play .hud { background: none; border: 0; box-shadow: none; backdrop-filter: none; text-shadow: 0 1px 3px #000; }
+.hud .hudTop, .hud .stateRow, .hud .threatLine, .hud .resRow > span:not(.gearIcons), .hud .vital:not(.hp) .bar { display: none; }
+.hud .goalLine { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

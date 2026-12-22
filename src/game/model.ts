@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { caveWall } from "./caves";
 import { harvest, swimming, wildNear } from "./wild";
 import { nearNpc, talk } from "./quests";
 import { BRAZIERS, allSolved, lightBrazier, nearBrazier, nearCache, openCache } from "./puzzles";
@@ -1153,6 +1154,7 @@ export function walkable(g: Game, x: number, z: number) {
 /** Where the hero may move: the surface is endless and water is swimmable. */
 export function passable(g: Game, x: number, z: number) {
   if (g.layer === "surface") {
+    if (caveWall(g, x, z)) return false;
     const blocked = g.structures?.some((s) => {
       if (s.hp <= 0 || s.kind === "floor" || s.kind === "roof" || s.open) return false;
       if (s.kind !== "wall" && s.kind !== "door")

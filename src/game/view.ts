@@ -3,6 +3,7 @@ import { createNpcs } from "./npcView";
 import { createWildView } from "./wildView";
 import { createLifeView } from "./lifeView";
 import { createPathView } from "./pathView";
+import { createCaveView } from "./caveView";
 import { createBuildView } from "./buildView";
 import {
   Game,
@@ -140,6 +141,13 @@ export async function createView(
   scene.add(life.group);
   const paths = createPathView();
   scene.add(paths.group);
+  const caveViews = createCaveView();
+  scene.add(caveViews.group, sun.target);
+  r.shadowMap.enabled = true;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.002;
+  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, far: 80 });
   const builds = createBuildView();
   scene.add(builds.group);
   const slashMat = new T.MeshBasicMaterial({
@@ -544,6 +552,11 @@ export async function createView(
     wilds.update(g, now);
     life.update(g, now);
     paths.update(g);
+    caveViews.update(g);
+    // The shadow box travels with the hero.
+    sun.target.position.set(g.x, 0, g.z);
+    const offset = activeEnv.sunPos;
+    sun.position.set(g.x + offset[0], offset[1], g.z + offset[2]);
     builds.update(g);
     if (g.layer === "surface") {
       const hs = houseStage(g);
