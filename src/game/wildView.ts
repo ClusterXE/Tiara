@@ -5,7 +5,8 @@ import { CHUNK, biomeAt, chunkThings, coldAt, hash01, treeLook, type Biome } fro
 import { onPath } from "./paths";
 import { createFlora } from "./flora";
 
-const RANGE = 2;
+// Loaded square around the anchor; the extra ring hides the edge between reloads.
+const RANGE = 3;
 
 type Item = { x: number; z: number; s: number; sy: number; ry: number; dy: number };
 type Bucket = { mat: T.Material; items: Item[]; shadow: boolean };
@@ -114,7 +115,8 @@ export function createWildView() {
   const chunks = new Map<string, ChunkRecord>();
   const pools = new Map<string, Pool>();
   const dummy = new T.Object3D();
-  let felled = -1;
+  let felled = new Set<string>();
+  let stamp = "";
   let activeCx = Number.NaN;
   let activeCz = Number.NaN;
   let targetKeys: string[] | null = null;
@@ -386,35 +388,51 @@ export function createWildView() {
       if (!group.visible) return;
       water.position.x = g.x;
       water.position.z = g.z;
-      if (felled !== g.felled.length) {
-        felled = g.felled.length;
-        [...chunks.keys()].forEach(drop);
-        activeCx = Number.NaN;
-        targetKeys = null;
+      const nextStamp = `${g.felled.length}:${g.felled.at(-1)}`;
+      if (nextStamp !== stamp) {
+        stamp = nextStamp;
+        const now = new Set(g.felled);
+        // Rebuild only the chunks that changed, within one frame, so nothing blinks.
+        const changed = new Set(
+          [...now, ...felled]
+            .filter((id) => now.has(id) !== felled.has(id))
+            .map((id) => id.split(",", 2).join(",")),
+        );
+        felled = now;
+        for (const key of changed) {
+          if (!chunks.has(key)) continue;
+          const [x, z] = key.split(",").map(Number);
+          drop(key);
+          chunks.set(key, build(g, x, z));
+        }
       }
       const cx = Math.floor(g.x / CHUNK);
       const cz = Math.floor(g.z / CHUNK);
-      if (cx !== activeCx || cz !== activeCz) {
+      // The anchor moves only once the hero is two chunks away from it.
+      if (Number.isNaN(activeCx) || Math.max(Math.abs(cx - activeCx), Math.abs(cz - activeCz)) > 1) {
         activeCx = cx;
         activeCz = cz;
-        const wanted = new Set<string>();
+        targetKeys = [];
         for (let i = -RANGE; i <= RANGE; i++)
-          for (let j = -RANGE; j <= RANGE; j++) wanted.add(`${cx + i},${cz + j}`);
-        for (const key of [...chunks.keys()]) if (!wanted.has(key)) drop(key);
-        targetKeys = [...wanted];
+          for (let j = -RANGE; j <= RANGE; j++) targetKeys.push(`${cx + i},${cz + j}`);
+        // Nearest first.
+        const far = (key: string) => {
+          const [x, z] = key.split(",").map(Number);
+          return Math.hypot(x - cx, z - cz);
+        };
+        targetKeys.sort((p, q) => far(p) - far(q));
       }
       if (targetKeys) {
-        // At most two new chunks per frame, so walking never stalls.
-        let budget = 2;
-        for (const key of targetKeys) {
-          if (chunks.has(key)) continue;
-          if (!budget) break;
-          budget--;
-          const [x, z] = key.split(",").map(Number);
-          const chunk = build(g, x, z);
-          chunks.set(key, chunk);
+        const next = targetKeys.find((key) => !chunks.has(key));
+        if (next) {
+          const [x, z] = next.split(",").map(Number);
+          chunks.set(next, build(g, x, z));
+        } else {
+          // Old ground is released only after the new region is complete.
+          const wanted = new Set(targetKeys);
+          for (const key of [...chunks.keys()]) if (!wanted.has(key)) drop(key);
+          targetKeys = null;
         }
-        if (chunks.size >= targetKeys.length) targetKeys = null;
       }
     },
     dispose() {

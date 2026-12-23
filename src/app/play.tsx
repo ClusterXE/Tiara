@@ -266,7 +266,11 @@ export default function Play({
         const i = near(g, list);
         const b = BRAZIERS[brazierTarget(g, list)];
         if (b) anim = ["interact", { x: b.x, z: b.z }];
-        else if (i < 0 && nearCache(g) >= 0) anim = ["interact"];
+        else if (i < 0 && wildNear(g)) {
+          const w = wildNear(g)!;
+          const like = w.kind === "rock" ? "rock" : w.kind === "pearl" ? null : "tree";
+          anim = [like ? SITE_INFO[like].action : "interact", { x: w.x, z: w.z }];
+        } else if (i < 0 && nearCache(g) >= 0) anim = ["interact"];
         else if (i >= 0) {
           const site = list[i];
           anim = [

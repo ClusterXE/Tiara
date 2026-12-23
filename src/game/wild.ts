@@ -52,7 +52,19 @@ const MIX: Record<Biome, [tree: number, stump: number, rock: number]> = {
 };
 
 /** Deterministic objects of one chunk: forests on land, pearls on the seabed. */
+const cache = new Map<string, WildThing[]>();
+/** Generation is deterministic, so each chunk is computed once and reused. */
 export function chunkThings(g: Game, cx: number, cz: number): WildThing[] {
+  const key = `${g.seed}:${g.radius}:${cx},${cz}`;
+  let things = cache.get(key);
+  if (!things) {
+    if (cache.size > 400) cache.clear();
+    cache.set(key, (things = generate(g, cx, cz)));
+  }
+  return things;
+}
+
+function generate(g: Game, cx: number, cz: number): WildThing[] {
   const things: WildThing[] = [];
   let h = hash(`${g.seed}:${cx}:${cz}`);
   const rand = () => (h = (Math.imul(h, 1664525) + 1013904223) >>> 0) / 4294967296;
