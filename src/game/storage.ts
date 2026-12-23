@@ -46,7 +46,8 @@ export async function save(g: Game) {
     if (!res.ok) throw Error("HTTP " + res.status);
     return local ? "Игра сохранена" : "Только серверная копия";
   } catch (e) {
-    console.error("[remote save]", e);
+    // Expected without a database: the local save already succeeded.
+    console.warn("[remote save]", e);
     return local ? "Сохранено только на устройстве" : "Ошибка сохранения";
   }
 }

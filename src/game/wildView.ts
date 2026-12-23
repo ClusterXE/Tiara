@@ -5,8 +5,6 @@ import { CHUNK, biomeAt, chunkThings, coldAt, hash01, treeLook, type Biome } fro
 import { onPath } from "./paths";
 import { createFlora } from "./flora";
 
-// Loaded square around the anchor; the extra ring hides the edge between reloads.
-const RANGE = 3;
 
 type Item = { x: number; z: number; s: number; sy: number; ry: number; dy: number };
 type Bucket = { mat: T.Material; items: Item[]; shadow: boolean };
@@ -34,7 +32,13 @@ type ChunkRecord = {
   contributions: Contribution[];
 };
 
-export function createWildView() {
+export function createWildView(quality = 2) {
+  // High settings load a wider square and move the anchor less often.
+  const range = quality >= 3 ? 3 : 2;
+  return buildWildView(range);
+}
+
+function buildWildView(range: number) {
   const group = new T.Group();
   const flora = createFlora();
   const land = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
@@ -159,7 +163,9 @@ export function createWildView() {
     while (cap < needed) cap *= 2;
     const next = new T.InstancedMesh(pool.geometry, pool.mat, cap);
     next.frustumCulled = false;
-    next.castShadow = pool.shadow;
+    // Tiny plants cost a full extra pass and their shadows are barely visible.
+    const tiny: T.Material[] = [MAT.grass, MAT.reed, MAT.flower, MAT.shroom];
+    next.castShadow = pool.shadow && !tiny.includes(pool.mat);
     next.receiveShadow = true;
     next.instanceMatrix.setUsage(T.DynamicDrawUsage);
     const dst = next.instanceMatrix.array as Float32Array;
@@ -409,12 +415,12 @@ export function createWildView() {
       const cx = Math.floor(g.x / CHUNK);
       const cz = Math.floor(g.z / CHUNK);
       // The anchor moves only once the hero is two chunks away from it.
-      if (Number.isNaN(activeCx) || Math.max(Math.abs(cx - activeCx), Math.abs(cz - activeCz)) > 1) {
+      if (Number.isNaN(activeCx) || Math.max(Math.abs(cx - activeCx), Math.abs(cz - activeCz)) > range - 2) {
         activeCx = cx;
         activeCz = cz;
         targetKeys = [];
-        for (let i = -RANGE; i <= RANGE; i++)
-          for (let j = -RANGE; j <= RANGE; j++) targetKeys.push(`${cx + i},${cz + j}`);
+        for (let i = -range; i <= range; i++)
+          for (let j = -range; j <= range; j++) targetKeys.push(`${cx + i},${cz + j}`);
         // Nearest first.
         const far = (key: string) => {
           const [x, z] = key.split(",").map(Number);

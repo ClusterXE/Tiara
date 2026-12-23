@@ -137,7 +137,7 @@ export async function createView(
   scene.add(braziers.group);
   const npcs = createNpcs();
   scene.add(npcs.group);
-  const wilds = createWildView();
+  const wilds = createWildView(quality);
   scene.add(wilds.group);
   const life = createLifeView();
   scene.add(life.group);
@@ -147,7 +147,10 @@ export async function createView(
   scene.add(caveViews.group, sun.target);
   r.shadowMap.enabled = true;
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  // Ultra+ (the top setting) gets sharp, soft-edged shadows.
+  const shadowSize = quality >= 4 ? 4096 : quality >= 3 ? 2048 : 1024;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
+  if (quality >= 3) r.shadowMap.type = T.PCFSoftShadowMap;
   sun.shadow.bias = -0.002;
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, far: 80 });
   const builds = createBuildView();

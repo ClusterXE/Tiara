@@ -131,7 +131,7 @@ export default function Page() {
         if (alive) G(list);
       })
       .catch((e) => {
-        console.error(e);
+        console.warn(e);
         if (alive) E("Сервер недоступен • локальный режим");
       });
     return () => {
