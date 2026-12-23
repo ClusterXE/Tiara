@@ -65,6 +65,8 @@ export function createPostFX(
     if (q >= 3) {
       const prePass = pass(scene, camera);
       prePass.transparent = false;
+      camera.layers.enable(1);
+      prePass.setLayers(new T.Layers());
       prePass.setMRT(mrt({ output: normalView }));
       parts.push(prePass);
       const depthNode = prePass.getTextureNode("depth");

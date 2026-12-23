@@ -1,5 +1,5 @@
 import * as T from "three/webgpu";
-import { clamp, cos, max, positionGeometry, positionLocal, sin, uniform, vec3 } from "three/tsl";
+import { clamp, cos, fract, max, positionGeometry, positionLocal, positionWorld, screenCoordinate, sin, smoothstep, uniform, vec3 } from "three/tsl";
 import { height, type Game } from "./model";
 import { CHUNK, biomeAt, chunkThings, coldAt, hash01, treeLook, type Biome } from "./wild";
 import { onPath } from "./paths";
@@ -41,7 +41,7 @@ export function createWildView(quality = 2) {
 function buildWildView(range: number) {
   const group = new T.Group();
   const flora = createFlora();
-  const land = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
+  const land = new T.MeshStandardNodeMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
   const waterMat = new T.MeshStandardMaterial({
     color: "#2b8ca6",
     transparent: true,
@@ -97,7 +97,8 @@ function buildWildView(range: number) {
     const dirX = cos(angle).mul(strength);
     const dirZ = sin(angle).mul(strength);
     const ripple = sin(t.mul(2.4).add(px.mul(0.45)).add(pz.mul(0.3))).mul(0.62).add(0.38);
-    const bend = positionGeometry.y.max(0).mul(amount).mul(ripple).mul(strength);
+    // A light breeze never dies down, like on the home island.
+    const bend = positionGeometry.y.max(0).mul(amount).mul(ripple).mul(strength.mul(0.75).add(0.4));
     m.positionNode = positionLocal.add(
       vec3(dirX.mul(bend), dirX.mul(bend).mul(-0.14), dirZ.mul(bend)),
     );
@@ -105,16 +106,23 @@ function buildWildView(range: number) {
   };
 
   const MAT = {
-    solid: new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
-    log: new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
-    pine: swaying(0.012),
-    birch: swaying(0.02),
+    solid: new T.MeshStandardNodeMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
+    log: new T.MeshStandardNodeMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
+    pine: swaying(0.028),
+    birch: swaying(0.045),
     bush: swaying(0.055),
     grass: swaying(0.24, true),
     reed: swaying(0.16, true),
     flower: swaying(0.2, true),
     shroom: swaying(0.03),
   } as const;
+
+  // Objects dissolve in and out before the edge of the loaded area (32 units).
+  const eye = uniform(new T.Vector2());
+  const dither = fract(fract(screenCoordinate.x.mul(0.0671).add(screenCoordinate.y.mul(0.00584))).mul(52.98));
+  const keep = smoothstep(31, 25, positionWorld.xz.sub(eye).length());
+  for (const m of [...Object.values(MAT), pearlMat] as T.MeshStandardNodeMaterial[])
+    m.maskNode = keep.greaterThan(dither);
 
   const chunks = new Map<string, ChunkRecord>();
   const pools = new Map<string, Pool>();
@@ -166,6 +174,8 @@ function buildWildView(range: number) {
     // Tiny plants cost a full extra pass and their shadows are barely visible.
     const tiny: T.Material[] = [MAT.grass, MAT.reed, MAT.flower, MAT.shroom];
     next.castShadow = pool.shadow && !tiny.includes(pool.mat);
+    // Layer 1 is left out of the AO depth pre-pass to save triangles.
+    if (tiny.includes(pool.mat)) next.layers.set(1);
     next.receiveShadow = true;
     next.instanceMatrix.setUsage(T.DynamicDrawUsage);
     const dst = next.instanceMatrix.array as Float32Array;
@@ -392,6 +402,7 @@ function buildWildView(range: number) {
       clock.value = time;
       group.visible = g.layer === "surface";
       if (!group.visible) return;
+      eye.value.set(g.x, g.z);
       water.position.x = g.x;
       water.position.z = g.z;
       const nextStamp = `${g.felled.length}:${g.felled.at(-1)}`;

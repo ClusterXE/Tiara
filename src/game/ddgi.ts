@@ -1,6 +1,6 @@
 import * as T from "three/webgpu";
 import { float, normalWorld, positionWorld, smoothstep, texture3D, uniform, vec3, vec4 } from "three/tsl";
-import { height, type Game } from "./model";
+import { height, island, type Game } from "./model";
 import { CHUNK, chunkThings } from "./wild";
 
 // Dynamic diffuse GI: a probe grid around the hero, traced on the CPU against
@@ -11,7 +11,8 @@ const STEP = 2.5;
 const RISE = 1.6;
 const BASE = -0.3;
 const RAYS = 24;
-const PER_FRAME = 16;
+// CPU time allowed per frame: slow machines refresh fewer probes, not fewer frames.
+const BUDGET_MS = 2.5;
 
 const DIRS = Array.from({ length: RAYS }, (_, i) => {
   const y = 1 - (2 * (i + 0.5)) / RAYS;
@@ -70,15 +71,20 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
     if (key === ballKey) return;
     ballKey = key;
     balls.clear();
+    const add = (x: number, z: number, tree: boolean) => {
+      const cell = `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+      const list = balls.get(cell) ?? [];
+      list.push({ x, z, y: height(g, x, z) + (tree ? 2 : 0.3), r: tree ? 1.1 : 0.6, albedo: tree ? leaf : stone });
+      balls.set(cell, list);
+    };
+    // Home-island trees and rocks occlude and bounce light too.
+    for (const s of island(g))
+      if (s.kind === "tree" || s.kind === "rock") add(s.x, s.z, s.kind === "tree");
     for (let i = -2; i <= 2; i++)
       for (let j = -2; j <= 2; j++)
         for (const t of chunkThings(g, cx + i, cz + j)) {
           if ((t.kind !== "tree" && t.kind !== "rock") || g.felled.includes(t.id)) continue;
-          const tree = t.kind === "tree";
-          const cell = `${Math.floor(t.x / 4)},${Math.floor(t.z / 4)}`;
-          const list = balls.get(cell) ?? [];
-          list.push({ x: t.x, z: t.z, y: height(g, t.x, t.z) + (tree ? 2 : 0.3), r: tree ? 1.1 : 0.6, albedo: tree ? leaf : stone });
-          balls.set(cell, list);
+          add(t.x, t.z, t.kind === "tree");
         }
   };
   const p = new T.Vector3();
@@ -103,6 +109,8 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
   const radiance = new T.Color();
   const acc = new Float32Array(12);
   let cursor = 0;
+  const ray = new T.Vector3();
+  const up = new T.Vector3(0, 1, 0);
   return {
     update(g: Game, sun: T.DirectionalLight, sky: T.HemisphereLight) {
       const active = g.layer === "surface";
@@ -112,7 +120,8 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
       gather(g);
       toSun.copy(sun.position).sub(sun.target.position).normalize();
       const half = N / 2;
-      for (let n = 0; n < PER_FRAME; n++, cursor = (cursor + 1) % size) {
+      const start = performance.now();
+      for (let n = 0; n < 4 || (n < 64 && performance.now() - start < BUDGET_MS); n++, cursor = (cursor + 1) % size) {
         const ix = Math.round(g.x / STEP) - half + (cursor % N);
         const iz = Math.round(g.z / STEP) - half + Math.floor(cursor / (N * LAYERS));
         const iy = Math.floor(cursor / N) % LAYERS;
@@ -121,7 +130,10 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
         origin.set(ix * STEP, 0, iz * STEP);
         origin.y = Math.max(BASE + iy * RISE, height(g, origin.x, origin.z) + 0.3);
         acc.fill(0);
-        for (const d of DIRS) {
+        // Turning the ray set each visit samples many more directions over time.
+        const turn = Math.random() * Math.PI * 2;
+        for (const base of DIRS) {
+          const d = ray.copy(base).applyAxisAngle(up, turn);
           const albedo = trace(g, origin, d);
           if (!albedo) radiance.copy(sky.color).multiplyScalar(d.y > 0 ? 0.55 : 0.2);
           else {
@@ -142,7 +154,7 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
           });
         }
         // A slot taken over by a new world position must not keep old light.
-        const blend = owner[s] === id ? 0.3 : 1;
+        const blend = owner[s] === id ? 0.18 : 1;
         owner[s] = id;
         for (let k = 0; k < 12; k++) {
           sh[s * 12 + k] += (acc[k] - sh[s * 12 + k]) * blend;
