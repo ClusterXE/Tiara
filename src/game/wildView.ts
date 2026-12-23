@@ -32,13 +32,7 @@ type ChunkRecord = {
   contributions: Contribution[];
 };
 
-export function createWildView(quality = 2) {
-  // High settings load a wider square and move the anchor less often.
-  const range = quality >= 3 ? 3 : 2;
-  return buildWildView(range);
-}
-
-function buildWildView(range: number) {
+export function createWildView() {
   const group = new T.Group();
   const flora = createFlora();
   const land = new T.MeshStandardNodeMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
@@ -120,7 +114,8 @@ function buildWildView(range: number) {
   // Objects dissolve in and out before the edge of the loaded area (32 units).
   const eye = uniform(new T.Vector2());
   const dither = fract(fract(screenCoordinate.x.mul(0.0671).add(screenCoordinate.y.mul(0.00584))).mul(52.98));
-  const keep = smoothstep(31, 25, positionWorld.xz.sub(eye).length());
+  const fadeFrom = uniform(40);
+  const keep = smoothstep(fadeFrom.add(4), fadeFrom, positionWorld.xz.sub(eye).length());
   for (const m of [...Object.values(MAT), pearlMat] as T.MeshStandardNodeMaterial[])
     m.maskNode = keep.greaterThan(dither);
 
@@ -129,9 +124,6 @@ function buildWildView(range: number) {
   const dummy = new T.Object3D();
   let felled = new Set<string>();
   let stamp = "";
-  let activeCx = Number.NaN;
-  let activeCz = Number.NaN;
-  let targetKeys: string[] | null = null;
 
   const C = (hex: string) => new T.Color(hex);
   const pale = {
@@ -423,34 +415,37 @@ function buildWildView(range: number) {
           chunks.set(key, build(g, x, z));
         }
       }
+      // Farthest ground the camera can show: grows with window width and hills.
+      const eyeHeight = 11.5 + Math.max(0, height(g, g.x, g.z) - 0.5);
+      const aspect = typeof window === "undefined" ? 2 : window.innerWidth / window.innerHeight;
+      const seen = Math.min(58, eyeHeight * Math.hypot(1.07 * aspect, 1.71));
+      // Objects dissolve only beyond the screen, and chunks load beyond that.
+      fadeFrom.value = seen + 3;
+      const load = seen + 11;
+      const gap = (key: string) => {
+        const [x, z] = key.split(",").map(Number);
+        const dx = Math.max(x * CHUNK - g.x, 0, g.x - (x + 1) * CHUNK);
+        const dz = Math.max(z * CHUNK - g.z, 0, g.z - (z + 1) * CHUNK);
+        return Math.hypot(dx, dz);
+      };
       const cx = Math.floor(g.x / CHUNK);
       const cz = Math.floor(g.z / CHUNK);
-      // The anchor moves only once the hero is two chunks away from it.
-      if (Number.isNaN(activeCx) || Math.max(Math.abs(cx - activeCx), Math.abs(cz - activeCz)) > range - 2) {
-        activeCx = cx;
-        activeCz = cz;
-        targetKeys = [];
-        for (let i = -range; i <= range; i++)
-          for (let j = -range; j <= range; j++) targetKeys.push(`${cx + i},${cz + j}`);
-        // Nearest first.
-        const far = (key: string) => {
-          const [x, z] = key.split(",").map(Number);
-          return Math.hypot(x - cx, z - cz);
-        };
-        targetKeys.sort((p, q) => far(p) - far(q));
-      }
-      if (targetKeys) {
-        const next = targetKeys.find((key) => !chunks.has(key));
-        if (next) {
-          const [x, z] = next.split(",").map(Number);
-          chunks.set(next, build(g, x, z));
-        } else {
-          // Old ground is released only after the new region is complete.
-          const wanted = new Set(targetKeys);
-          for (const key of [...chunks.keys()]) if (!wanted.has(key)) drop(key);
-          targetKeys = null;
+      const reach = Math.ceil(load / CHUNK);
+      const missing: string[] = [];
+      for (let i = -reach; i <= reach; i++)
+        for (let j = -reach; j <= reach; j++) {
+          const key = `${cx + i},${cz + j}`;
+          if (!chunks.has(key) && gap(key) < load) missing.push(key);
         }
+      missing.sort((p, q) => gap(p) - gap(q));
+      // Anything that could be on screen is built at once, the rest one per frame.
+      const urgent = missing.filter((key) => gap(key) < seen + 6).length;
+      for (const key of missing.slice(0, Math.max(1, Math.min(urgent, 6)))) {
+        const [x, z] = key.split(",").map(Number);
+        chunks.set(key, build(g, x, z));
       }
+      // A wide margin before unloading avoids rebuilding when walking back and forth.
+      for (const key of [...chunks.keys()]) if (gap(key) > load + 10) drop(key);
     },
     dispose() {
       [...chunks.keys()].forEach(drop);

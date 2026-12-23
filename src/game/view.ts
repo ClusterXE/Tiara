@@ -138,7 +138,7 @@ export async function createView(
   scene.add(braziers.group);
   const npcs = createNpcs();
   scene.add(npcs.group);
-  const wilds = createWildView(quality);
+  const wilds = createWildView();
   scene.add(wilds.group);
   const life = createLifeView();
   scene.add(life.group);

@@ -4,7 +4,7 @@ import { windAtInto } from "./wind";
 import { biomeAt } from "./wild";
 import { onPath } from "./paths";
 
-type Critter = { x: number; z: number; seed: number; reloc: number; placed: boolean };
+type Critter = { x: number; z: number; seed: number; reloc: number; placed: boolean; grow?: number };
 type Habitat = {
   slot: number;
   rMin: number;
@@ -149,6 +149,7 @@ export function createLifeView() {
     c.x = x;
     c.z = z;
     c.placed = true;
+    c.grow = 0;
     c.reloc++;
   };
 
@@ -159,7 +160,10 @@ export function createLifeView() {
     s.list.forEach((c, i) => {
       const p = move(c, i);
       const sc = p ? p.sx ?? 1 : 0;
-      dummy.scale.set(sc, sc, p ? (p.flap ?? 1) : 0);
+      // Critters grow in and shrink away instead of blinking.
+      c.grow = Math.min(1, Math.max(0, (c.grow ?? 0) + (p ? 0.025 : -0.05)));
+      const k = sc * c.grow;
+      dummy.scale.set(k, k, k * (p?.flap ?? 1));
       if (p) {
         dummy.position.set(p.x, p.y, p.z);
         dummy.rotation.set(0, p.yaw, 0);

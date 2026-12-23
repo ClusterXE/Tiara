@@ -10,7 +10,7 @@ const LAYERS = 4;
 const STEP = 2.5;
 const RISE = 1.6;
 const BASE = -0.3;
-const RAYS = 24;
+const RAYS = 32;
 // CPU time allowed per frame: slow machines refresh fewer probes, not fewer frames.
 const BUDGET_MS = 2.5;
 
@@ -37,9 +37,9 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
   const center = uniform(new T.Vector2());
   const power = uniform(0);
   const uvw = vec3(
-    positionWorld.x.div(STEP).add(0.5).div(N),
+    positionWorld.x.add(normalWorld.x.mul(0.7)).div(STEP).add(0.5).div(N),
     positionWorld.y.add(normalWorld.y.mul(0.6)).sub(BASE).div(RISE).add(0.5).div(LAYERS),
-    positionWorld.z.div(STEP).add(0.5).div(N),
+    positionWorld.z.add(normalWorld.z.mul(0.7)).div(STEP).add(0.5).div(N),
   );
   const basis = vec4(normalWorld, float(1));
   const channel = (i: number) => texture3D(maps[i], uvw).level(float(0)).dot(basis).max(0);
@@ -135,7 +135,7 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
         for (const base of DIRS) {
           const d = ray.copy(base).applyAxisAngle(up, turn);
           const albedo = trace(g, origin, d);
-          if (!albedo) radiance.copy(sky.color).multiplyScalar(d.y > 0 ? 0.55 : 0.2);
+          if (!albedo) radiance.copy(sky.color).multiplyScalar(0.2 + 0.45 * Math.max(0, d.y) ** 0.5);
           else {
             hitPoint.copy(p).addScaledVector(d, -0.3);
             const lit = trace(g, hitPoint, toSun) ? 0 : Math.max(0.2, toSun.y);
@@ -154,7 +154,9 @@ export function createDDGI(renderer: T.WebGPURenderer, scene: T.Scene) {
           });
         }
         // A slot taken over by a new world position must not keep old light.
-        const blend = owner[s] === id ? 0.18 : 1;
+        // Settled light is averaged slowly; a real change (dusk, felled tree) quickly.
+        const change = Math.abs(acc[3] - sh[s * 12 + 3]) / (acc[3] + sh[s * 12 + 3] + 0.05);
+        const blend = owner[s] !== id ? 1 : change > 0.3 ? 0.45 : 0.12;
         owner[s] = id;
         for (let k = 0; k < 12; k++) {
           sh[s * 12 + k] += (acc[k] - sh[s * 12 + k]) * blend;
