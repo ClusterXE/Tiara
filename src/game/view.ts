@@ -35,6 +35,7 @@ import { buildSwamp, buildPeaks } from "./biomes";
 import { createHeroAnim } from "./heroAnim";
 import { createBraziers } from "./brazierView";
 import { createPostFX } from "./postfx";
+import { createDDGI } from "./ddgi";
 import { WIND_BASIS_SIZE, windAtInto, windClock, windPrepared, type WindSample } from "./wind";
 
 const ENV: Record<
@@ -150,7 +151,7 @@ export async function createView(
   // Ultra+ (the top setting) gets sharp, soft-edged shadows.
   const shadowSize = quality >= 4 ? 4096 : quality >= 3 ? 2048 : 1024;
   sun.shadow.mapSize.set(shadowSize, shadowSize);
-  if (quality >= 3) r.shadowMap.type = T.PCFSoftShadowMap;
+  if (quality >= 3) sun.shadow.radius = 3;
   sun.shadow.bias = -0.002;
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, far: 80 });
   const builds = createBuildView();
@@ -184,6 +185,7 @@ export async function createView(
   hero.root.add(pulse);
   const heroAnim = createHeroAnim(g, hero, slash, slashMat, pulse, pulseMat);
   const postfx = createPostFX(r, scene, cam, quality);
+  const ddgi = quality >= 4 ? createDDGI(r, scene) : null;
 
   const ctx: Ctx = {
     kit,
@@ -761,7 +763,9 @@ export async function createView(
     sun.intensity +=
       (activeEnv.sunI * lightDim - sun.intensity) * smooth;
     hemi.intensity +=
-      (activeEnv.hemiI * (cond.night ? 0.45 : 1) - hemi.intensity) * smooth;
+      (activeEnv.hemiI * (cond.night ? 0.45 : 1) * (ddgi && g.layer === "surface" ? 0.45 : 1) -
+        hemi.intensity) * smooth;
+    ddgi?.update(g, sun, hemi);
     if (postfx) postfx.render();
     else r.render(scene, cam);
   }
@@ -810,6 +814,7 @@ export async function createView(
     dispose() {
       window.removeEventListener("resize", resize);
       postfx?.dispose();
+      ddgi?.dispose();
       clearLayer();
       wilds.dispose();
       life.dispose();

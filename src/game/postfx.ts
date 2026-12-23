@@ -1,18 +1,15 @@
 import * as T from "three/webgpu";
 import {
   builtinAOContext,
-  context,
   mrt,
   normalView,
   pass,
   renderOutput,
   screenUV,
-  vec4,
 } from "three/tsl";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { fxaa } from "three/addons/tsl/display/FXAANode.js";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
-import { ssgi } from "three/addons/tsl/display/SSGINode.js";
 
 type DisposableNode = { dispose?: () => void };
 
@@ -21,7 +18,7 @@ type DisposableNode = { dispose?: () => void };
  *  - 0/1: direct forward render, no post-processing overhead;
  *  - 2: bloom + FXAA (plus renderer MSAA);
  *  - 3: depth/normal pre-pass + ground-truth ambient occlusion;
- *  - 4: GTAO + screen-space global illumination (indirect diffuse bounce).
+ *  - 4: higher-quality GTAO (global illumination comes from ddgi.ts).
  * Every stage degrades gracefully when a backend or shader is unavailable.
  */
 export function createPostFX(
@@ -73,35 +70,15 @@ export function createPostFX(
       const depthNode = prePass.getTextureNode("depth");
       const normalNode = prePass.getTextureNode("output");
 
-      if (q >= 4) {
-        // SSGI already computes AO during its hemisphere march. Reusing that
-        // attachment avoids running a second raymarch (GTAO) over the frame.
-        const giEffect = ssgi(beauty, depthNode, normalNode, camera);
-        giEffect.resolutionScale = 0.5;
-        giEffect.sliceCount.value = 2;
-        giEffect.stepCount.value = 8;
-        giEffect.aoIntensity.value = 1;
-        giEffect.giIntensity.value = 3.4;
-        giEffect.radius.value = 6;
-        giEffect.thickness.value = 1.4;
-        giEffect.useTemporalFiltering = true;
-        parts.push(giEffect);
-        const aoNode = giEffect.getAONode().sample(screenUV).r;
-        const giSample = giEffect.getGINode().sample(screenUV);
-        scenePass.contextNode = builtinAOContext(
-          aoNode,
-          context({ indirectDiffuse: vec4(giSample.rgb, 1) }),
-        );
-      } else {
-        const aoEffect = ao(depthNode, normalNode, camera);
-        aoEffect.resolutionScale = 0.5;
-        aoEffect.radius.value = 0.85;
-        aoEffect.thickness.value = 1.6;
-        aoEffect.scale.value = 1.15;
-        aoEffect.samples.value = 10;
-        parts.push(aoEffect);
-        scenePass.contextNode = builtinAOContext(aoEffect.getTextureNode().sample(screenUV).r);
-      }
+      const aoEffect = ao(depthNode, normalNode, camera);
+      // Ultra traces AO at higher resolution; DDGI supplies the bounce light.
+      aoEffect.resolutionScale = q >= 4 ? 0.75 : 0.5;
+      aoEffect.radius.value = 0.85;
+      aoEffect.thickness.value = 1.6;
+      aoEffect.scale.value = 1.15;
+      aoEffect.samples.value = q >= 4 ? 16 : 10;
+      parts.push(aoEffect);
+      scenePass.contextNode = builtinAOContext(aoEffect.getTextureNode().sample(screenUV).r);
     }
     const glow = bloom(beauty, q >= 4 ? 0.22 : 0.18, 0.42, q >= 4 ? 0.82 : 0.88);
     parts.push(glow);
