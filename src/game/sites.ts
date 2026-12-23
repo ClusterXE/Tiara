@@ -2,6 +2,7 @@ import type { Site, SiteKind } from "./model";
 import { height, random, layerRadius, SITE_INFO } from "./model";
 import { createInst, base, type Ctx, type InstBase } from "./gfx";
 import { kindParts } from "./siteParts";
+import { onPath } from "./paths";
 
 export function addSites(c: Ctx, sites: Site[], shadow: string) {
   const byKind = new Map<SiteKind, { idx: number; site: Site }[]>();
@@ -67,14 +68,15 @@ export function addSites(c: Ctx, sites: Site[], shadow: string) {
 export function addGrass(c: Ctx) {
   const g = c.g;
   const rand = random(g.seed + ":grass");
-  const n = c.quality === 1 ? 520 : 1500;
+  const n = c.quality === 1 ? 1400 : 3200;
   const bases: InstBase[] = [];
   for (let i = 0; i < n; i++) {
     const x = (rand() * 2 - 1) * g.radius;
     const z = (rand() * 2 - 1) * g.radius;
     const y = height(g, x, z);
-    const sy = 0.18 + rand() * 0.3;
-    if (y > 0.33)
+    const shorter = i % 3 === 0;
+    const sy = shorter ? 0.12 + rand() * 0.13 : 0.18 + rand() * 0.3;
+    if (y > 0.33 && !onPath(x, z))
       bases.push(
         base(x, y + sy * 0.42, z, 0.1 + rand() * 0.06, sy, 0.1 + rand() * 0.06, rand() * 6.28, rand() * 6.28),
       );

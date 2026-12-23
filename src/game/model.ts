@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { caveWall } from "./caves";
-import { harvest, swimming, wildNear } from "./wild";
+import { REGION, harvest, regionalFoes, swimming, wildNear } from "./wild";
 import { nearNpc, talk } from "./quests";
 import { BRAZIERS, allSolved, lightBrazier, nearBrazier, nearCache, openCache } from "./puzzles";
 import { navDirection } from "./nav";
@@ -1138,12 +1138,27 @@ export function height(g: Game, x: number, z: number) {
   );
   const t = Math.min(1, Math.max(0, (r - g.radius - 4) / 8));
   if (!t) return home;
-  // Endless land beyond the strait: continents, hills and rare mountain ridges.
+  // Endless land beyond the strait: rolling hills give way to ridged mountains
+  // and jagged peaks you can actually walk up. A low valley along the home
+  // latitude keeps the strait open toward the sea.
   const base =
     1.6 * Math.sin(x * 0.045 + a) * Math.cos(z * 0.038 - a) +
     0.7 * Math.sin((x + z) * 0.11 + a) + 0.35 * Math.cos((x - z) * 0.23);
-  const ridge = Math.max(0, Math.sin(x * 0.021 - a) * Math.sin(z * 0.017 + a) - 0.45);
-  return home * (1 - t) + (base + ridge * 12) * t;
+  const ridge = Math.pow(
+    Math.max(0, Math.sin(x * 0.052 - a) * Math.sin(z * 0.043 + a * 0.7) - 0.12),
+    1.35,
+  );
+  const crest = Math.max(
+    0,
+    Math.sin((x + z) * 0.037 + a * 0.4) * Math.sin((x - z) * 0.041 - a * 0.3),
+  );
+  const peaks = Math.max(
+    0,
+    Math.sin(x * 0.09 + a * 2) * Math.sin(z * 0.08 - a) - 0.35,
+  );
+  const valley = 0.12 + 0.88 * Math.min(1, Math.max(0, (Math.abs(z) - 2) / 16));
+  const mountain = (ridge * 14 + ridge * crest * 9 + peaks * 3.4) * valley;
+  return home * (1 - t) + (base + mountain) * t;
 }
 /** Home-island walkability, used by enemies and placement. */
 export function walkable(g: Game, x: number, z: number) {
@@ -2127,6 +2142,7 @@ export function step(g: Game, dt: number, x: number, z: number, sprint = false) 
     g.vx += Math.sin(g.time * 1.7) * dt * 0.9;
   }
 
+  if (g.layer === "surface" && g.hp > 0) spawnRegionalFoes(g);
   if (g.layer === "surface" && g.foe.hp && g.hp > 0) {
     const d = dist(g, g.foe);
     if (d < 5) {
@@ -2191,7 +2207,9 @@ export function step(g: Game, dt: number, x: number, z: number, sprint = false) 
       const sp = pat.speed * (charging ? 1.75 : 1);
       const fx = f.x + ((g.x - f.x) * sp * dt) / (d || 1);
       const fz = f.z + ((g.z - f.z) * sp * dt) / (d || 1);
-      if (walkable(g, fx, fz)) {
+      const canWalk = walkable(g, fx, fz) ||
+        (i >= FOE_SPAWNS.length && passable(g, fx, fz) && height(g, fx, fz) > -0.15);
+      if (canWalk) {
         f.x = fx;
         f.z = fz;
       }
@@ -2205,6 +2223,41 @@ export function step(g: Game, dt: number, x: number, z: number, sprint = false) 
   }
 }
 
+const REGION_FOE_CAP = 6;
+function spawnRegionalFoes(g: Game) {
+  if (g.layer !== "surface" || g.hp <= 0) return;
+  if (Math.hypot(g.x, g.z) <= g.radius + 16) return;
+  const extra = g.foes.length - FOE_SPAWNS.length;
+  if (extra < 0 || extra >= REGION_FOE_CAP) return;
+  const cx = Math.floor(g.x / REGION);
+  const cz = Math.floor(g.z / REGION);
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++) {
+      if (g.foes.length >= FOE_SPAWNS.length + REGION_FOE_CAP) return;
+      for (const c of regionalFoes(g, cx + i, cz + j)) {
+        if (g.foes.length >= FOE_SPAWNS.length + REGION_FOE_CAP) return;
+        if (Math.hypot(c.x - g.x, c.z - g.z) < 9) continue;
+        if (
+          g.foes.some(
+            (f) => f.layer === "surface" && Math.hypot(f.x - c.x, f.z - c.z) < 2.5,
+          )
+        )
+          continue;
+        const max = FOE_INFO[c.kind].hp;
+        g.foes.push({
+          kind: c.kind,
+          layer: "surface",
+          x: c.x,
+          z: c.z,
+          hp: max,
+          max,
+          state: "approach",
+          timer: 0,
+        });
+      }
+    }
+}
+
 export function respawn(g: Game) {
   g.layer = "surface";
   g.x = g.house?.x ?? 0;
@@ -2214,6 +2267,7 @@ export function respawn(g: Game) {
   g.hp = 100;
   g.energy = 100;
   g.combat = emptyCombat();
+  if (g.foes.length > FOE_SPAWNS.length) g.foes.length = FOE_SPAWNS.length;
   if (g.foe.hp > 0) {
     g.foe.x = 5;
     g.foe.z = -4;

@@ -1,5 +1,6 @@
 import * as T from "three/webgpu";
 import type { Game } from "./model";
+import { WIND_BASIS_SIZE, windBasis } from "./wind";
 
 export type PartOpts = {
   basic?: boolean;
@@ -98,6 +99,9 @@ export type InstLayer = {
   active: number[];
   amp?: number;
   orbit?: { speed: number };
+  wind?: Float64Array;
+  cosRy?: Float64Array;
+  sinRy?: Float64Array;
 };
 
 export type Ctx = {
@@ -164,7 +168,20 @@ export function createInst(
   const material = opts.basic ? c.kit.basic(color) : c.kit.lambert(color);
   const mesh = new T.InstancedMesh(c.kit.geos.get(geoKey)!, material, base.length);
   mesh.frustumCulled = false;
+  if (anim) mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   c.world.add(mesh);
+  const winded = anim === "sway" || anim === "grass";
+  const wind = winded ? new Float64Array(base.length * WIND_BASIS_SIZE) : undefined;
+  const cosRy = winded ? new Float64Array(base.length) : undefined;
+  const sinRy = winded ? new Float64Array(base.length) : undefined;
+  if (winded && wind && cosRy && sinRy) {
+    for (let i = 0; i < base.length; i++) {
+      const b = base[i];
+      windBasis(b.x, b.z, wind, i * WIND_BASIS_SIZE);
+      cosRy[i] = Math.cos(b.ry);
+      sinRy[i] = Math.sin(b.ry);
+    }
+  }
   c.inst.push({
     mesh,
     ids,
@@ -173,6 +190,9 @@ export function createInst(
     active: [],
     amp: opts.amp,
     orbit: opts.orbit,
+    wind,
+    cosRy,
+    sinRy,
   });
 }
 

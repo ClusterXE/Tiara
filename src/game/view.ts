@@ -34,6 +34,8 @@ import { buildRift } from "./rift";
 import { buildSwamp, buildPeaks } from "./biomes";
 import { createHeroAnim } from "./heroAnim";
 import { createBraziers } from "./brazierView";
+import { createPostFX } from "./postfx";
+import { WIND_BASIS_SIZE, windAtInto, windClock, windPrepared, type WindSample } from "./wind";
 
 const ENV: Record<
   Layer,
@@ -178,6 +180,7 @@ export async function createView(
   pulse.visible = false;
   hero.root.add(pulse);
   const heroAnim = createHeroAnim(g, hero, slash, slashMat, pulse, pulseMat);
+  const postfx = createPostFX(r, scene, cam, quality);
 
   const ctx: Ctx = {
     kit,
@@ -210,6 +213,9 @@ export async function createView(
   let shakeAmp = 0;
   let scale = [1, 0.65, 0.9, 1.2, 1.7][quality] || 1;
   let pendingResize = false;
+  const windClockBuf = new Float64Array(15);
+  const windScratch: WindSample = { x: 0, z: 0, strength: 0 };
+  let windClockAt = Number.NaN;
 
   function clearLayer() {
     world.clear();
@@ -227,6 +233,52 @@ export async function createView(
     houseStageBuilt = -1;
   }
 
+  function dropEnemyView(ev: EnemyView) {
+    ev.rig.root.removeFromParent();
+    ev.ring.removeFromParent();
+    ev.flash.removeFromParent();
+    ctx.geos.delete(ev.ring.geometry);
+    ctx.mats.delete(ev.ringMat);
+    ctx.geos.delete(ev.flash.geometry);
+    ctx.mats.delete(ev.flashMat);
+    ev.ring.geometry.dispose();
+    ev.ringMat.dispose();
+    ev.flash.geometry.dispose();
+    ev.flashMat.dispose();
+    const at = enemyViews.indexOf(ev);
+    if (at >= 0) enemyViews.splice(at, 1);
+  }
+
+  /** Foes can be appended (regional wanderers) or trimmed (respawn) after a layer
+   *  was built, so keep one view per live foe on the active layer. */
+  function syncEnemyViews() {
+    const layer = g.layer;
+    let hasGuardian = false;
+    for (let i = enemyViews.length - 1; i >= 0; i--) {
+      const ev = enemyViews[i];
+      if (ev.index < 0) {
+        if (layer === "surface") hasGuardian = true;
+        else dropEnemyView(ev);
+        continue;
+      }
+      const f = g.foes[ev.index];
+      if (!f || f.layer !== layer || f.kind !== ev.kind) dropEnemyView(ev);
+    }
+    for (let i = 0; i < g.foes.length; i++) {
+      const f = g.foes[i];
+      if (f.layer !== layer) continue;
+      let seen = false;
+      for (const ev of enemyViews) {
+        if (ev.index === i) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) addEnemyView(f.kind, i, f.x, f.z, f.hp);
+    }
+    if (layer === "surface" && !hasGuardian)
+      addEnemyView("guardian", -1, g.foe.x, g.foe.z, g.foe.hp);
+  }
   function addEnemyView(kind: FoeKind, index: number, x: number, z: number, hp: number) {
     const rig = createEnemy(kit, kind);
     rig.root.position.set(x, height(g, x, z), z);
@@ -349,27 +401,95 @@ export async function createView(
     animateInst(clock);
   }
 
+  function writeYawRoll(
+    L: (typeof ctx.inst)[number],
+    k: number,
+    x: number,
+    y: number,
+    z: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    b: (typeof ctx.inst)[number]["base"][number],
+    i: number,
+    rz: number,
+  ) {
+    const c2 = L.cosRy ? L.cosRy[i] : Math.cos(b.ry);
+    const s2 = L.sinRy ? L.sinRy[i] : Math.sin(b.ry);
+    const c3 = Math.cos(rz);
+    const s3 = Math.sin(rz);
+    const m = L.mesh.instanceMatrix.array as Float32Array;
+    const o = k * 16;
+    m[o] = c2 * c3 * sx;
+    m[o + 1] = s3 * sx;
+    m[o + 2] = -s2 * c3 * sx;
+    m[o + 3] = 0;
+    m[o + 4] = -c2 * s3 * sy;
+    m[o + 5] = c3 * sy;
+    m[o + 6] = s2 * s3 * sy;
+    m[o + 7] = 0;
+    m[o + 8] = s2 * sz;
+    m[o + 9] = 0;
+    m[o + 10] = c2 * sz;
+    m[o + 11] = 0;
+    m[o + 12] = x;
+    m[o + 13] = y;
+    m[o + 14] = z;
+    m[o + 15] = 1;
+  }
+
   function animateInst(t: number) {
+    if (t !== windClockAt) {
+      windClock(t, windClockBuf);
+      windClockAt = t;
+    }
     const d = ctx.dummy;
     for (const L of ctx.inst) {
       if (!L.anim) continue;
       let k = 0;
       for (const i of L.active) {
         const b = L.base[i];
-        if (L.anim === "sway") {
-          const wv =
-            Math.sin(t * 1.25 + b.phase) * 0.05 +
-            Math.sin(t * 2.6 + b.phase * 1.7) * 0.025;
-          d.position.set(b.x + wv * 0.9, b.y, b.z);
-          d.rotation.set(Math.sin(t * 1.1 + b.phase * 0.7) * 0.035, b.ry, b.rz + wv);
-          d.scale.set(b.sx, b.sy, b.sz);
-        } else if (L.anim === "grass") {
-          const wv =
-            Math.sin(t * 1.9 + b.phase + b.x * 0.25) * 0.24 +
-            Math.sin(t * 3.4 + b.phase * 1.3) * 0.09;
-          d.position.set(b.x, b.y, b.z);
-          d.rotation.set(wv * 0.75, b.ry, wv);
-          d.scale.set(b.sx, b.sy, b.sz);
+        if (L.anim === "sway" || L.anim === "grass") {
+          const w = L.wind
+            ? windPrepared(windClockBuf, L.wind, i * WIND_BASIS_SIZE, windScratch)
+            : windAtInto(t, b.x, b.z, windScratch);
+          if (L.anim === "sway") {
+            const wv =
+              (Math.sin(t * 1.25 + b.phase) * 0.05 +
+                Math.sin(t * 2.6 + b.phase * 1.7) * 0.025) *
+              w.strength;
+            writeYawRoll(
+              L,
+              k,
+              b.x + w.x * 0.16 + wv * 0.9,
+              b.y,
+              b.z + w.z * 0.16,
+              b.sx,
+              b.sy,
+              b.sz,
+              b,
+              i,
+              -w.x * 0.4 + wv + Math.sin(t * 1.1 + b.phase * 0.7) * 0.035 * w.strength,
+            );
+          } else {
+            const ripple =
+              (Math.sin(t * 1.9 + b.phase + b.x * 0.25) * 0.24 +
+                Math.sin(t * 3.4 + b.phase * 1.3) * 0.09) *
+              w.strength;
+            writeYawRoll(
+              L,
+              k,
+              b.x + w.x * 0.05,
+              b.y,
+              b.z + w.z * 0.05,
+              b.sx,
+              b.sy,
+              b.sz,
+              b,
+              i,
+              -w.x * (0.65 + ripple) * 0.75,
+            );
+          }
         } else if (L.anim === "float") {
           const a = L.amp ?? 0.35;
           d.position.set(
@@ -379,6 +499,8 @@ export async function createView(
           );
           d.rotation.set(b.rx, b.ry + t * 0.12, b.rz);
           d.scale.set(b.sx, b.sy, b.sz);
+          d.updateMatrix();
+          L.mesh.setMatrixAt(k, d.matrix);
         } else {
           const ang = t * (L.orbit?.speed ?? 1) + b.phase;
           const R = L.amp ?? 1;
@@ -389,14 +511,14 @@ export async function createView(
           );
           d.rotation.set(0, -ang, 0);
           d.scale.set(b.sx, b.sy, b.sz);
+          d.updateMatrix();
+          L.mesh.setMatrixAt(k, d.matrix);
         }
-        d.updateMatrix();
-        L.mesh.setMatrixAt(k++, d.matrix);
+        k++;
       }
       L.mesh.instanceMatrix.needsUpdate = true;
     }
   }
-
   function rebuildHouse(stage: number) {
     if (houseGroup) {
       world.remove(houseGroup);
@@ -596,6 +718,7 @@ export async function createView(
       });
     }
     heroAnim.tick(now, dt);
+    syncEnemyViews();
     updateEnemies(now, dt);
     const cfg = CAM[g.layer];
     if (Math.abs(cam.fov - cfg.fov) > 0.01) {
@@ -636,7 +759,8 @@ export async function createView(
       (activeEnv.sunI * lightDim - sun.intensity) * smooth;
     hemi.intensity +=
       (activeEnv.hemiI * (cond.night ? 0.45 : 1) - hemi.intensity) * smooth;
-    r.render(scene, cam);
+    if (postfx) postfx.render();
+    else r.render(scene, cam);
   }
 
   function resize() {
@@ -682,7 +806,11 @@ export async function createView(
     },
     dispose() {
       window.removeEventListener("resize", resize);
+      postfx?.dispose();
       clearLayer();
+      wilds.dispose();
+      life.dispose();
+      paths.dispose();
       hero.root.removeFromParent();
       slashMat.dispose();
       slash.geometry.dispose();

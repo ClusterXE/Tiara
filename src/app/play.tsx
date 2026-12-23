@@ -453,7 +453,8 @@ export default function Play({
           sample = last,
           frames = 0,
           hud = 0,
-          cpu = 0;
+          cpu = 0,
+          reduceAfter = performance.now() + 3000;
         function frame(now: number) {
           if (end) return;
           try {
@@ -560,7 +561,7 @@ export default function Play({
                 F(
                   `${fps.toFixed(0)} FPS • ${(1000 / fps).toFixed(1)} ms • CPU ${(cpu / frames).toFixed(1)} ms\n${view.stats()}\nСемя ${g.seed} • слой ${g.layer} • ресурсов ${sites.length - surfaceTaken} • ${g.x.toFixed(1)}, ${g.z.toFixed(1)}`,
                 );
-                if (fps < 35) view.reduce();
+                if (fps < 35 && now >= reduceAfter) view.reduce();
                 sample = now;
                 frames = cpu = 0;
               }
